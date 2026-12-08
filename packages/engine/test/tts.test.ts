@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { chunkText } from '../src/tts/chunk.js';
-import { withRetry } from '../src/tts/retry.js';
+import { ensureOk, withRetry } from '../src/tts/retry.js';
 import { TtsError } from '../src/tts/types.js';
 import { elevenLabs } from '../src/tts/elevenlabs.js';
 import { openAiTts } from '../src/tts/openai.js';
@@ -94,6 +94,61 @@ describe('withRetry', () => {
     const { f } = fakeFetch([status(400, 'x'.repeat(1000))]);
     const err = await elevenLabs('k', f, { baseMs: 0 }).synthesize('Hi.', 'v').catch((e) => e);
     expect(err.message.length).toBeLessThan(450);
+  });
+});
+
+describe('withRetry backoff', () => {
+  const recorder = () => {
+    const waits: number[] = [];
+    return { waits, sleep: async (ms: number) => { waits.push(ms); } };
+  };
+  const failWith = (statuses: number[], headers: Array<Record<string, string>> = []) => {
+    let i = 0;
+    return async () => {
+      const n = i++;
+      if (n < statuses.length) {
+        const res = new Response('busy', { status: statuses[n]!, headers: headers[n] ?? {} });
+        await ensureOk('openai', res);
+      }
+      return 'ok';
+    };
+  };
+
+  it('honours Retry-After in seconds on 429 and 503', async () => {
+    const { waits, sleep } = recorder();
+    await expect(
+      withRetry(failWith([429, 503], [{ 'Retry-After': '7' }, { 'Retry-After': '3' }]), { sleep }),
+    ).resolves.toBe('ok');
+    expect(waits).toEqual([7000, 3000]);
+  });
+
+  it('honours Retry-After as an HTTP date', async () => {
+    const { waits, sleep } = recorder();
+    const at = new Date(Date.now() + 12_000).toUTCString();
+    await withRetry(failWith([503], [{ 'Retry-After': at }]), { sleep });
+    expect(waits[0]).toBeGreaterThan(9_000);
+    expect(waits[0]).toBeLessThanOrEqual(12_000);
+  });
+
+  it('caps Retry-After at 30 seconds', async () => {
+    const { waits, sleep } = recorder();
+    await withRetry(failWith([429], [{ 'Retry-After': '600' }]), { sleep });
+    expect(waits).toEqual([30_000]);
+  });
+
+  it('backs off 2 s then 4 s on 429 without Retry-After, and 0.5 s then 1 s on other errors', async () => {
+    const a = recorder();
+    await withRetry(failWith([429, 429]), { sleep: a.sleep });
+    expect(a.waits).toEqual([2000, 4000]);
+    const b = recorder();
+    await withRetry(failWith([500, 502]), { sleep: b.sleep });
+    expect(b.waits).toEqual([500, 1000]);
+  });
+
+  it('ignores Retry-After on statuses other than 429 and 503', async () => {
+    const { waits, sleep } = recorder();
+    await withRetry(failWith([500], [{ 'Retry-After': '20' }]), { sleep });
+    expect(waits).toEqual([500]);
   });
 });
 

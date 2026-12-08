@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -46,6 +47,17 @@ export type ListenDeps = {
   fetch: typeof fetch;
   readFile: (p: string) => Promise<Buffer>;
   log?: (line: string) => void;
+  /** Injectable for tests. */
+  makeGuide?: typeof makeGuide;
+  render?: typeof renderChapter;
+};
+
+/** Everything needed to revoice a guide later without rewriting it; saved as <n>/guide.json. */
+type SavedGuide = {
+  outline: GuideResult['outline'];
+  sources: GuideResult['sources'];
+  report: GuideReport;
+  chapters: Omit<ChapterResult, 'audio' | 'mp3Path'>[];
 };
 
 type Cell = {
@@ -89,53 +101,102 @@ function cell(n: number, provider: string, r: GuideReport): Cell {
   };
 }
 
+const readJson = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T;
+
+/**
+ * Runs the listen test, resumably. A guide/provider whose <n>/<provider>/report.json exists is skipped and its
+ * report reused for the summary. Each generated script is saved as <n>/guide.json, so a missing provider is
+ * revoiced from it; a guide without guide.json is regenerated and voiced by every provider, so all its folders
+ * share one script. summary.md is rewritten after each guide.
+ */
 export async function runListenTest(rows: Row[], deps: ListenDeps): Promise<string> {
   const log = deps.log ?? console.log;
+  const generate = deps.makeGuide ?? makeGuide;
+  const render = deps.render ?? renderChapter;
   const active = rows.filter((r): r is { n: number; req: GuideRequest } => r.req !== null);
   const first = deps.providers[0]!;
-  const usesEleven = deps.providers.some((p) => p.id === 'elevenlabs');
 
-  // Guard 1: estimate the whole batch from the requests, before any LLM or TTS call.
-  const perGuide = active.map((r) => estimateRequestCredits(r.req));
-  if (usesEleven) assertWithinCreditLimit(perGuide.reduce((a, b) => a + b, 0), deps.limit);
+  const plans = active.map((row) => {
+    const dir = join(deps.outDir, String(row.n));
+    const pending = deps.providers.filter((p) => !existsSync(join(dir, p.id, 'report.json')));
+    const saved = existsSync(join(dir, 'guide.json'));
+    const todo = pending.length === 0 ? [] : saved ? pending : deps.providers;
+    return { row, dir, saved, todo, eleven: todo.some((p) => p.id === 'elevenlabs') };
+  });
+
+  // Guard 1: estimate the ElevenLabs work still to do from the requests, before any LLM or TTS call.
+  const perGuide = plans.map((p) => (p.eleven ? estimateRequestCredits(p.row.req) : 0));
+  assertWithinCreditLimit(perGuide.reduce((a, b) => a + b, 0), deps.limit);
 
   const cells: Cell[] = [];
+  const writeSummary = async () => {
+    await mkdir(deps.outDir, { recursive: true });
+    const summary = summaryMarkdown(rows, cells);
+    await writeFile(join(deps.outDir, 'summary.md'), summary);
+    return summary;
+  };
+
   let spent = 0;
-  for (const [idx, row] of active.entries()) {
-    log(`Guide ${row.n}: ${row.req.topic}`);
-    const remaining = perGuide.slice(idx + 1).reduce((a, b) => a + b, 0);
-    const result: GuideResult = await makeGuide(
-      row.req,
-      { llm: deps.llm, tts: first, fetch: deps.fetch, readFile: deps.readFile },
-      {
-        // Guard 2: re-check with the real outline, still before this guide's audio.
-        onOutline: (o) => {
-          if (usesEleven) assertWithinCreditLimit(spent + estimateCredits(o, row.req.pace) + remaining, deps.limit);
-        },
-      },
-    );
-    spent += estimateCredits(result.outline, row.req.pace);
-    const base = join(deps.outDir, String(row.n));
-    await writeGuideFolder(join(base, first.id), result);
-    cells.push(cell(row.n, first.id, result.report));
-    for (const tts of deps.providers.slice(1)) {
-      const t0 = Date.now();
-      let firstMs = 0;
-      const timed: typeof renderChapter = async (...a) => {
-        const r = await renderChapter(...a);
-        firstMs ||= Date.now() - t0;
-        return r;
+  for (const [idx, plan] of plans.entries()) {
+    const { row, dir } = plan;
+    const fresh = new Map<string, Cell>();
+    if (plan.todo.length === 0) {
+      log(`Guide ${row.n}: already done, skipping`);
+    } else {
+      log(`Guide ${row.n}: ${row.req.topic}`);
+      const remaining = perGuide.slice(idx + 1).reduce((a, b) => a + b, 0);
+      // Guard 2: re-check with the real outline, still before this guide's ElevenLabs audio.
+      const guard = (o: GuideResult['outline']) => {
+        if (plan.eleven) assertWithinCreditLimit(spent + estimateCredits(o, row.req.pace) + remaining, deps.limit);
       };
-      const chapters = await revoiceGuide(result.chapters, tts, undefined, timed);
-      const report = reportFor(result.report, tts, chapters, firstMs);
-      await writeGuideFolder(join(base, tts.id), { outline: result.outline, chapters, sources: result.sources, report });
-      cells.push(cell(row.n, tts.id, report));
+      let saved: SavedGuide;
+      if (plan.saved) {
+        saved = await readJson<SavedGuide>(join(dir, 'guide.json'));
+        guard(saved.outline);
+      } else {
+        const result: GuideResult = await generate(
+          row.req,
+          { llm: deps.llm, tts: first, fetch: deps.fetch, readFile: deps.readFile, render },
+          { onOutline: guard },
+        );
+        saved = {
+          outline: result.outline,
+          sources: result.sources,
+          report: result.report,
+          chapters: result.chapters.map(({ audio: _a, mp3Path: _p, ...c }) => c),
+        };
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, 'guide.json'), JSON.stringify(saved, null, 2));
+        await writeGuideFolder(join(dir, first.id), result);
+        fresh.set(first.id, cell(row.n, first.id, result.report));
+      }
+      for (const tts of plan.todo) {
+        if (fresh.has(tts.id)) continue;
+        const t0 = Date.now();
+        let firstMs = 0;
+        const timed: typeof renderChapter = async (...a) => {
+          const r = await render(...a);
+          firstMs ||= Date.now() - t0;
+          return r;
+        };
+        const chapters = await revoiceGuide(
+          saved.chapters.map((c) => ({ ...c, audio: Buffer.alloc(0) })),
+          tts,
+          undefined,
+          timed,
+        );
+        const report = reportFor(saved.report, tts, chapters, firstMs);
+        await writeGuideFolder(join(dir, tts.id), { outline: saved.outline, chapters, sources: saved.sources, report });
+        fresh.set(tts.id, cell(row.n, tts.id, report));
+      }
+      if (plan.eleven) spent += estimateCredits(saved.outline, row.req.pace);
     }
+    for (const p of deps.providers) {
+      cells.push(fresh.get(p.id) ?? cell(row.n, p.id, await readJson<GuideReport>(join(dir, p.id, 'report.json'))));
+    }
+    await writeSummary();
   }
-  const summary = summaryMarkdown(rows, cells);
-  await mkdir(deps.outDir, { recursive: true });
-  await writeFile(join(deps.outDir, 'summary.md'), summary);
-  return summary;
+  return writeSummary();
 }
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -154,11 +215,16 @@ export function summaryMarkdown(rows: Row[], cells: Cell[]): string {
       out.push('skipped: no source chosen yet', '');
       continue;
     }
+    const rowCells = cells.filter((x) => x.n === row.n);
+    if (rowCells.length === 0) {
+      out.push('not run yet', '');
+      continue;
+    }
     out.push(
       '| Provider | Duration | Target | Deviation | First chapter | Cost (USD) | ElevenLabs credits |',
       '|---|---|---|---|---|---|---|',
     );
-    for (const c of cells.filter((x) => x.n === row.n)) {
+    for (const c of rowCells) {
       const dev = ((c.seconds - c.targetSeconds) / c.targetSeconds) * 100;
       out.push(
         `| ${c.provider} | ${mmss(c.seconds)} | ${mmss(c.targetSeconds)} | ${dev.toFixed(1)}% | ${(c.firstMs / 1000).toFixed(1)}s | $${c.usd.toFixed(2)} | ${c.credits === undefined ? '-' : Math.round(c.credits)} |`,

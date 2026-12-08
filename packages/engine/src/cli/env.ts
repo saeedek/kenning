@@ -4,7 +4,8 @@ import { geminiTts } from '../tts/gemini.js';
 import { openAiTts } from '../tts/openai.js';
 import type { TtsProvider } from '../tts/types.js';
 
-export const VOICES = ['elevenlabs', 'openai', 'gemini'] as const;
+/** Listen-test voicing order: the first generates each script; ElevenLabs is last, a revoice of finished scripts. */
+export const VOICES = ['openai', 'gemini', 'elevenlabs'] as const;
 export type VoiceId = (typeof VOICES)[number];
 
 const KEY_VAR: Record<VoiceId, string> = {

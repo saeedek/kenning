@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseGuideArgs } from '../src/cli/guide.js';
-import { assertKeys } from '../src/cli/env.js';
+import { assertKeys, VOICES } from '../src/cli/env.js';
 import { parseRows, runListenTest, summaryMarkdown } from '../src/cli/listen-test.js';
 import {
   assertWithinCreditLimit,
@@ -14,7 +14,10 @@ import {
 import type { Llm } from '../src/llm/types.js';
 import type { GuideResult } from '../src/pipeline.js';
 import type { TtsProvider } from '../src/tts/types.js';
-import type { Outline } from '../src/types.js';
+import { GuideRequestSchema, type Outline } from '../src/types.js';
+import type { Row } from '../src/cli/listen-test.js';
+import type { makeGuide } from '../src/pipeline.js';
+import type { renderChapter } from '../src/audio.js';
 import { readFileSync } from 'node:fs';
 
 const base = ['--topic', 'vaccines', '--minutes', '10', '--voice', 'openai'];
@@ -135,5 +138,99 @@ describe('assertKeys', () => {
     expect(() => assertKeys(['openai'], { ANTHROPIC_API_KEY: 'sk-secret' })).toThrow(/OPENAI_API_KEY/);
     try { assertKeys(['openai'], { ANTHROPIC_API_KEY: 'sk-secret' }); } catch (e) { expect(String(e)).not.toContain('sk-secret'); }
     expect(() => assertKeys(['openai'], { ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'b' })).not.toThrow();
+  });
+});
+
+describe('listen test runs', () => {
+  const mkReq = (topic: string) => GuideRequestSchema.parse({ topic, minutes: 30 });
+  const rows: Row[] = [{ n: 1, req: mkReq('one') }, { n: 2, req: mkReq('two') }];
+  // 4,500 words per guide -> 13,500 ElevenLabs credits each, same as the request estimate.
+  const guideOutline: Outline = {
+    title: 'G',
+    chapters: [
+      { index: 1, title: 'A', summary: 's', minutes: 26, words: 3900, isRecap: false },
+      { index: 2, title: 'R', summary: 's', minutes: 4, words: 600, isRecap: true },
+    ],
+  };
+  const provider = (id: TtsProvider['id']): TtsProvider => ({
+    id, defaultVoices: ['a', 'b', 'c'], synthesize: async () => Buffer.from('x'), cost: () => ({ usd: 0.01 }),
+  });
+
+  function harness(failOn?: string) {
+    const generated: string[] = [];
+    const rendered: string[] = [];
+    const gen = (async (req, deps, events) => {
+      if (req.topic === failOn) throw new Error(`boom ${req.topic}`);
+      generated.push(`${req.topic}:${deps.tts.id}`);
+      events?.onOutline?.(guideOutline);
+      const script = { chapterIndex: 1, segments: [{ speaker: 'Narrator', text: 'This guide was written and voiced by AI.' }] };
+      const chapters = guideOutline.chapters.map((c) => ({
+        index: c.index, title: c.title, audio: Buffer.from('mp3'), seconds: c.minutes * 60, words: c.words,
+        script: { ...script, chapterIndex: c.index },
+      }));
+      return {
+        outline: guideOutline, chapters, sources: [],
+        report: { request: req, outline: guideOutline, firstChapterMs: 5, totalMs: 9, targetSeconds: 1800,
+          actualSeconds: 1800, deviationPct: 0, costs: [] },
+      };
+    }) as typeof makeGuide;
+    const render = (async (_s, tts) => {
+      rendered.push(tts.id);
+      return { audio: Buffer.from('mp3'), seconds: 900, chars: 10 };
+    }) as typeof renderChapter;
+    return { generated, rendered, gen, render };
+  }
+
+  const deps = (outDir: string, h: ReturnType<typeof harness>, limit = 100_000) => ({
+    llm: {} as Llm, providers: [provider('openai'), provider('elevenlabs')], limit, outDir,
+    fetch, readFile: async () => Buffer.alloc(0), log: () => undefined, makeGuide: h.gen, render: h.render,
+  });
+
+  it('voices ElevenLabs last so it only revoices finished scripts', () => {
+    expect(VOICES.at(-1)).toBe('elevenlabs');
+    expect(VOICES[0]).not.toBe('elevenlabs');
+  });
+
+  it('skips guides and providers that already have a report on rerun', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kn-lt-'));
+    const a = harness();
+    const firstSummary = await runListenTest(rows, deps(dir, a));
+    expect(a.generated).toEqual(['one:openai', 'two:openai']);
+    expect(a.rendered.filter((id) => id === 'elevenlabs')).toHaveLength(4);
+    expect(JSON.parse(await readFile(join(dir, '1', 'guide.json'), 'utf8')).chapters).toHaveLength(2);
+
+    const b = harness();
+    const again = await runListenTest(rows, deps(dir, b));
+    expect(b.generated).toEqual([]);
+    expect(b.rendered).toEqual([]);
+    expect(again).toBe(firstSummary);
+
+    // Only ElevenLabs is missing for guide 2: revoice it from the saved script, no rewrite.
+    await rm(join(dir, '2', 'elevenlabs'), { recursive: true });
+    const c = harness();
+    await runListenTest(rows, deps(dir, c));
+    expect(c.generated).toEqual([]);
+    expect(c.rendered).toEqual(['elevenlabs', 'elevenlabs']);
+    expect(await readdir(join(dir, '2', 'elevenlabs'))).toContain('report.json');
+  });
+
+  it('writes summary.md after each guide', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kn-lt-'));
+    const h = harness('two');
+    await expect(runListenTest(rows, deps(dir, h))).rejects.toThrow(/boom two/);
+    const summary = await readFile(join(dir, 'summary.md'), 'utf8');
+    expect(summary).toMatch(/## Guide 1: one\n\n\| Provider/);
+    expect(summary).toContain('| elevenlabs |');
+    expect(summary).toMatch(/## Guide 2: two\n\nnot run yet/);
+  });
+
+  it('counts only ElevenLabs work still to do in the spend guard', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kn-lt-'));
+    // One guide's worth of credits fits; two do not.
+    await expect(runListenTest(rows, deps(dir, harness(), 20_000))).rejects.toThrow(/ELEVENLABS_CREDIT_LIMIT/);
+    await runListenTest([rows[0]!], deps(dir, harness(), 20_000));
+    const h = harness();
+    await runListenTest(rows, deps(dir, h, 20_000));
+    expect(h.generated).toEqual(['two:openai']);
   });
 });
