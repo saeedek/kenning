@@ -1,0 +1,170 @@
+import { renderChapter } from './audio.js';
+import { countWords, factCheckChapter, writeChapter } from './chapter.js';
+import { CostLedger } from './cost.js';
+import { hostRoles } from './hosts.js';
+import type { Llm, LlmUsage } from './llm/types.js';
+import { planOutline } from './outline.js';
+import { gatherSources } from './sources/index.js';
+import type { TtsProvider } from './tts/types.js';
+import type { ChapterResult, GuideReport, GuideRequest, Outline, Script, Source } from './types.js';
+
+export type PipelineDeps = {
+  llm: Llm;
+  tts: TtsProvider;
+  voices?: string[];
+  sources?: Source[];
+  fetch: typeof fetch;
+  readFile: (p: string) => Promise<Buffer>;
+  now?: () => number;
+  render?: typeof renderChapter;
+};
+
+export type PipelineEvents = {
+  onOutline?(o: Outline): void;
+  onChapter?(c: ChapterResult): void;
+};
+
+export type GuideResult = { outline: Outline; chapters: ChapterResult[]; sources: Source[]; report: GuideReport };
+
+const BODY_CONCURRENCY = 3;
+const MIN_RECAP_WORDS = 150;
+
+function voiceMap(roles: string[], tts: TtsProvider, voices?: string[]): Record<string, string> {
+  const list = voices ?? tts.defaultVoices;
+  return Object.fromEntries(roles.map((r, i) => [r, list[i] ?? list[0]!]));
+}
+
+/** Run tasks with at most `limit` in flight; stop starting new ones after the first failure. */
+async function runLimited(tasks: (() => Promise<void>)[], limit: number): Promise<void> {
+  let next = 0;
+  let failure: { error: unknown } | undefined;
+  const worker = async () => {
+    while (!failure && next < tasks.length) {
+      const task = tasks[next++]!;
+      try {
+        await task();
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  if (failure) throw failure.error;
+}
+
+export async function makeGuide(
+  req: GuideRequest,
+  deps: PipelineDeps,
+  events: PipelineEvents = {},
+): Promise<GuideResult> {
+  const now = deps.now ?? Date.now;
+  const render = deps.render ?? renderChapter;
+  const start = now();
+  const ledger = new CostLedger();
+  const addUsage = (usage: LlmUsage[]) => usage.forEach((u) => ledger.addLlm(u));
+
+  let sources = deps.sources;
+  if (!sources) {
+    const gathered = await gatherSources(req, { llm: deps.llm, fetch: deps.fetch, readFile: deps.readFile });
+    sources = gathered.sources;
+    addUsage(gathered.usage);
+  }
+
+  const planned = await planOutline(req, sources, deps.llm);
+  addUsage(planned.usage);
+  const outline = planned.outline;
+  events.onOutline?.(outline);
+
+  const voices = voiceMap(hostRoles(req.hosts), deps.tts, deps.voices);
+  const results = new Map<number, ChapterResult>();
+  let firstChapterMs = 0;
+
+  const produce = async (index: number, outlineForWrite: Outline): Promise<void> => {
+    const chapter = outline.chapters.find((c) => c.index === index)!;
+    try {
+      const previousSummary = index > 1 ? outline.chapters[index - 2]!.summary : undefined;
+      const written = await writeChapter(req, outlineForWrite, index, sources, deps.llm, previousSummary);
+      addUsage(written.usage);
+      const checked = await factCheckChapter(written.script, sources, deps.llm);
+      addUsage(checked.usage);
+      const rendered = await render(checked.script, deps.tts, voices);
+      ledger.addTts(deps.tts.id, rendered.chars, deps.tts.cost(rendered.chars));
+      const result: ChapterResult = {
+        index,
+        title: chapter.title,
+        audio: rendered.audio,
+        seconds: rendered.seconds,
+        words: countWords(checked.script),
+        script: checked.script,
+      };
+      results.set(index, result);
+      if (index === 1) firstChapterMs = now() - start;
+      events.onChapter?.(result);
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`Chapter ${index} failed: ${msg}`, { cause });
+    }
+  };
+
+  const body = outline.chapters.filter((c) => !c.isRecap);
+  const recap = outline.chapters.find((c) => c.isRecap);
+
+  // Chapter 1 alone, so the listener can start early.
+  await produce(body[0]?.index ?? 1, outline);
+  await runLimited(
+    body.slice(1).map((c) => () => produce(c.index, outline)),
+    BODY_CONCURRENCY,
+  );
+
+  if (recap) {
+    const targetSeconds = req.minutes * 60;
+    const done = [...results.values()];
+    const secondsSoFar = done.reduce((s, c) => s + c.seconds, 0);
+    const wordsSoFar = done.reduce((s, c) => s + c.words, 0);
+    const measuredWpm = secondsSoFar > 0 ? wordsSoFar / (secondsSoFar / 60) : 0;
+    const recapWords = Math.max(
+      MIN_RECAP_WORDS,
+      Math.round(((targetSeconds - secondsSoFar) / 60) * measuredWpm),
+    );
+    const adjusted: Outline = {
+      ...outline,
+      chapters: outline.chapters.map((c) => (c.index === recap.index ? { ...c, words: recapWords } : c)),
+    };
+    await produce(recap.index, adjusted);
+  }
+
+  const chapters = [...results.values()].sort((a, b) => a.index - b.index);
+  const targetSeconds = req.minutes * 60;
+  const actualSeconds = chapters.reduce((s, c) => s + c.seconds, 0);
+  const report: GuideReport = {
+    request: req,
+    outline,
+    firstChapterMs,
+    totalMs: now() - start,
+    targetSeconds,
+    actualSeconds,
+    deviationPct: ((actualSeconds - targetSeconds) / targetSeconds) * 100,
+    costs: ledger.lines(),
+  };
+  return { outline, chapters, sources, report };
+}
+
+/**
+ * Re-render existing scripts with other voices. Speakers are taken from the scripts themselves:
+ * Narrator means a one-host guide, otherwise the Teacher/Learner/Expert roles, mapped to voices in that order.
+ */
+export async function revoiceGuide(
+  chapters: ChapterResult[],
+  tts: TtsProvider,
+  voices?: string[],
+  render: typeof renderChapter = renderChapter,
+): Promise<ChapterResult[]> {
+  const speakers = new Set(chapters.flatMap((c) => c.script.segments.map((s) => s.speaker)));
+  const map = voiceMap(speakers.has('Narrator') ? hostRoles(1) : hostRoles(3), tts, voices);
+  const out: ChapterResult[] = [];
+  for (const c of chapters) {
+    const r = await render(c.script satisfies Script, tts, map);
+    out.push({ ...c, audio: r.audio, seconds: r.seconds });
+  }
+  return out;
+}
