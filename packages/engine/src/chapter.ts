@@ -10,7 +10,11 @@ export const FACTCHECK_MODEL = 'claude-haiku-5-5';
 const WORD_TOLERANCE = 0.15;
 
 export class ScriptError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  constructor(
+    message: string,
+    readonly usage: LlmUsage[] = [],
+    options?: { cause?: unknown },
+  ) {
     super(message, options);
     this.name = 'ScriptError';
   }
@@ -51,7 +55,7 @@ export async function writeChapter(
 ): Promise<{ script: Script; usage: LlmUsage[]; warnings: string[] }> {
   const chapter = outline.chapters.find((c) => c.index === index);
   if (!chapter) throw new RangeError(`chapter index ${index} is not in the outline`);
-  const { system, prompt } = buildChapterPrompt(req, outline, index, previousSummary);
+  const { system, prompt } = buildChapterPrompt(req, outline, index, sources, previousSummary);
   const roles = new Set(hostRoles(req.hosts));
   const usage: LlmUsage[] = [];
 
@@ -78,7 +82,9 @@ export async function writeChapter(
   let first = await attempt(prompt);
   if ('error' in first) first = await attempt(prompt);
   if ('error' in first) {
-    throw new ScriptError(`Chapter ${index} script was invalid twice: ${String(first.error)}`, { cause: first.error });
+    throw new ScriptError(`Chapter ${index} script was invalid twice: ${String(first.error)}`, [...usage], {
+      cause: first.error,
+    });
   }
 
   let script: Script = { chapterIndex: index, segments: first.segments };

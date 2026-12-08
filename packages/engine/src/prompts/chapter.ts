@@ -1,4 +1,4 @@
-import type { GuideRequest, Outline, Style } from '../types.js';
+import type { GuideRequest, Outline, Source, Style } from '../types.js';
 import { hostRoles } from '../hosts.js';
 import { UNTRUSTED_RULE, wrapUntrusted } from './untrusted.js';
 
@@ -17,6 +17,21 @@ export const SENSITIVE_TOPIC_KEYWORDS: readonly string[] = [
   'debt', 'bankruptcy', 'trading',
 ];
 
+/** Cap on the total words of source text placed in one chapter prompt. */
+export const MAX_SOURCE_WORDS = 12_000;
+
+/** Truncate sources proportionally so their total stays within MAX_SOURCE_WORDS. */
+function capSources(sources: Source[]): Source[] {
+  const counts = sources.map((s) => s.text.split(/\s+/).filter(Boolean).length);
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (total <= MAX_SOURCE_WORDS) return sources;
+  return sources.map((s, i) => {
+    const keep = Math.floor((counts[i]! * MAX_SOURCE_WORDS) / total);
+    if (keep >= counts[i]!) return s;
+    return { ...s, text: `${s.text.split(/\s+/).filter(Boolean).slice(0, keep).join(' ')} [truncated]` };
+  });
+}
+
 export function isSensitiveTopic(topic: string): boolean {
   const t = topic.toLowerCase();
   return SENSITIVE_TOPIC_KEYWORDS.some((k) => t.includes(k));
@@ -34,6 +49,7 @@ export function buildChapterPrompt(
   req: GuideRequest,
   outline: Outline,
   chapterIndex: number,
+  sources: Source[],
   previousSummary?: string,
 ): { system: string; prompt: string } {
   const chapter = outline.chapters.find((c) => c.index === chapterIndex);
@@ -67,6 +83,12 @@ export function buildChapterPrompt(
     ),
   ];
 
+  if (sources.length > 0) {
+    parts.push('', 'Sources for this guide:');
+    for (const s of capSources(sources)) {
+      parts.push(wrapUntrusted(`source: ${s.title}${s.url ? ` (${s.url})` : ''}`, s.text));
+    }
+  }
   if (previousSummary?.trim()) {
     parts.push('', 'What the previous chapter covered:', wrapUntrusted('previous-chapter-summary', previousSummary));
   }
@@ -78,6 +100,16 @@ export function buildChapterPrompt(
   }
 
   parts.push('', 'Requirements:');
+  if (sources.length > 0) {
+    parts.push(
+      '- Ground every factual claim in the sources above. Do not invent facts, figures, quotes or names beyond what the sources support; if the sources do not cover something, leave it out or say plainly that it is not covered.',
+    );
+    if (req.source) {
+      parts.push(
+        '- The sources are material the listener supplied. Explain the material in your own words and teach from it; do not read it out word for word.',
+      );
+    }
+  }
   if (multi) {
     parts.push(
       `- Write a conversation between these hosts: ${roleList}. Every role must speak, and the roles should react to each other rather than trade monologues.`,

@@ -61,8 +61,8 @@ describe('writeChapter', () => {
     const llm = new FakeLlm([reply(70), reply(100)]);
     const r = await writeChapter(req, outline, 1, [], llm);
     expect(llm.calls).toHaveLength(2);
-    expect(llm.calls[1]!.prompt).toContain('100');
-    expect(llm.calls[1]!.prompt).toContain('70');
+    expect(llm.calls[1]!.prompt).toContain('70 words');
+    expect(llm.calls[1]!.prompt).toContain('100 words');
     expect(countWords(r.script)).toBe(100);
     expect(r.warnings).toEqual([]);
     expect(r.usage).toHaveLength(2);
@@ -75,6 +75,26 @@ describe('writeChapter', () => {
     expect(countWords(r.script)).toBe(72);
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toMatch(/72/);
+  });
+
+  it('passes sources into the prompt and disables web search', async () => {
+    const llm = new FakeLlm([reply(100)]);
+    await writeChapter(req, outline, 1, [{ title: 'Doc', text: 'ZZSOURCEFACT' }], llm);
+    expect(llm.calls[0]!.prompt).toContain('ZZSOURCEFACT');
+    expect(llm.calls[0]!.webSearch).toBe(false);
+  });
+
+  it('uses web search when there are no sources', async () => {
+    const llm = new FakeLlm([reply(100)]);
+    await writeChapter(req, outline, 1, [], llm);
+    expect(llm.calls[0]!.webSearch).toBe(true);
+  });
+
+  it('attaches usage spent so far to ScriptError', async () => {
+    const llm = new FakeLlm([reply(100, 'Bob'), reply(100, 'Bob')]);
+    const err = await writeChapter(req, outline, 1, [], llm).catch((e) => e);
+    expect(err).toBeInstanceOf(ScriptError);
+    expect((err as ScriptError).usage).toHaveLength(2);
   });
 
   it('rejects an out-of-range chapter index', async () => {
