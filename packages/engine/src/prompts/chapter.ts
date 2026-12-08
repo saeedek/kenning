@@ -1,5 +1,6 @@
 import type { GuideRequest, Outline, Source, Style } from '../types.js';
 import { hostRoles } from '../hosts.js';
+import { MAX_WORDS } from '../sources/errors.js';
 import { UNTRUSTED_RULE, wrapUntrusted } from './untrusted.js';
 
 export const DISCLOSURE_LINE = 'This guide was written and voiced by AI.';
@@ -17,10 +18,14 @@ export const SENSITIVE_TOPIC_KEYWORDS: readonly string[] = [
   'debt', 'bankruptcy', 'trading',
 ];
 
-/** Cap on the total words of source text placed in one chapter prompt. */
-export const MAX_SOURCE_WORDS = 12_000;
+/**
+ * Cap on the total words of source text placed in one chapter prompt. Equal to the upload maximum, so every
+ * chapter sees the whole document; the cut only applies when several sources together exceed it.
+ */
+export const MAX_SOURCE_WORDS = MAX_WORDS;
+export const TRUNCATION_MARKER = '[source truncated here]';
 
-/** Truncate sources proportionally so their total stays within MAX_SOURCE_WORDS. */
+/** Truncate sources proportionally so their total stays within MAX_SOURCE_WORDS, marking each cut. */
 function capSources(sources: Source[]): Source[] {
   const counts = sources.map((s) => s.text.split(/\s+/).filter(Boolean).length);
   const total = counts.reduce((a, b) => a + b, 0);
@@ -28,7 +33,7 @@ function capSources(sources: Source[]): Source[] {
   return sources.map((s, i) => {
     const keep = Math.floor((counts[i]! * MAX_SOURCE_WORDS) / total);
     if (keep >= counts[i]!) return s;
-    return { ...s, text: `${s.text.split(/\s+/).filter(Boolean).slice(0, keep).join(' ')} [truncated]` };
+    return { ...s, text: `${s.text.split(/\s+/).filter(Boolean).slice(0, keep).join(' ')} ${TRUNCATION_MARKER}` };
   });
 }
 

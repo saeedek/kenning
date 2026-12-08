@@ -229,20 +229,29 @@ describe('buildChapterPrompt sources', () => {
   it('omits the sources section when there are none', () => {
     expect(buildChapterPrompt(req(), outlineFor(req()), 2, []).prompt).not.toMatch(/sources above/i);
   });
-  it('caps total source text at 12,000 words, truncating proportionally', () => {
+  it('passes a maximum-size upload (60,000 words) to every chapter whole', () => {
+    const big = (w: string, n: number) => Array.from({ length: n }, () => w).join(' ');
+    const r = { ...req(), source: { kind: 'pdf' as const, path: 'a.pdf' } };
+    expect(MAX_SOURCE_WORDS).toBe(60000);
+    for (const idx of [1, 2]) {
+      const { prompt } = buildChapterPrompt(r, outlineFor(r), idx, [src('Doc', big('alpha', 60000))]);
+      expect(prompt.split(/\s+/).filter((t) => t === 'alpha')).toHaveLength(60000);
+      expect(prompt).not.toContain('[source truncated here]');
+    }
+  });
+  it('truncates proportionally over the cap and marks each cut inside the source block', () => {
     const big = (w: string, n: number) => Array.from({ length: n }, () => w).join(' ');
     const r = req();
-    const { prompt } = buildChapterPrompt(r, outlineFor(r), 2, [src('A', big('alpha', 15000)), src('B', big('beta', 5000))]);
+    const { prompt } = buildChapterPrompt(r, outlineFor(r), 2, [src('A', big('alpha', 60000)), src('B', big('beta', 20000))]);
     const count = (w: string) => prompt.split(/\s+/).filter((t) => t === w).length;
-    expect(MAX_SOURCE_WORDS).toBe(12000);
-    expect(count('alpha') + count('beta')).toBeLessThanOrEqual(12000);
-    expect(count('alpha')).toBeGreaterThan(8000);
-    expect(count('beta')).toBeGreaterThan(2500);
-    expect(count('beta')).toBeLessThan(3200);
-    expect(prompt.match(/\[truncated\]/g)).toHaveLength(2);
+    expect(count('alpha') + count('beta')).toBeLessThanOrEqual(60000);
+    expect(count('alpha')).toBe(45000);
+    expect(count('beta')).toBe(15000);
+    expect(prompt.match(/\[source truncated here\]/g)).toHaveLength(2);
+    expect(prompt).toMatch(/beta \[source truncated here\]\s*<\/untrusted>/);
   });
   it('does not truncate sources under the cap', () => {
     const r = req();
-    expect(buildChapterPrompt(r, outlineFor(r), 2, [src('A', 'short text')]).prompt).not.toContain('[truncated]');
+    expect(buildChapterPrompt(r, outlineFor(r), 2, [src('A', 'short text')]).prompt).not.toContain('truncated');
   });
 });
