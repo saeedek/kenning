@@ -8,7 +8,7 @@ import type { Outline, Pace } from '../types.js';
 const CHARS_PER_WORD = 6;
 export const DEFAULT_CREDIT_LIMIT = 100_000;
 
-/** ElevenLabs credits a guide with this outline is expected to use: words x 6 characters x 0.5. */
+/** ElevenLabs credits a guide with this outline is expected to use: words x 6 characters x credits per character. */
 export function estimateCredits(outline: Outline, _pace?: Pace): number {
   const words = outline.chapters.reduce((s, c) => s + c.words, 0);
   return words * CHARS_PER_WORD * ELEVENLABS_CREDITS_PER_CHAR;

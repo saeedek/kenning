@@ -153,7 +153,7 @@ describe('withRetry backoff', () => {
 });
 
 describe('elevenLabs', () => {
-  it('posts to the voice endpoint with flash model, mp3 and api key header', async () => {
+  it('posts to the voice endpoint with the v4 model, mp3 and api key header', async () => {
     const { f, calls } = fakeFetch([audio('mp3')]);
     const tts = elevenLabs('KEY', f);
     await tts.synthesize('Hello world.', 'voiceA');
@@ -162,7 +162,7 @@ describe('elevenLabs', () => {
     const headers = calls[0]!.init.headers as Record<string, string>;
     expect(headers['xi-api-key']).toBe('KEY');
     const body = JSON.parse(String(calls[0]!.init.body));
-    expect(body.model_id).toBe('eleven_flash_v2_5');
+    expect(body.model_id).toBe('eleven_v4');
     expect(body.text).toBe('Hello world.');
   });
   it('chunks long text and joins audio', async () => {
@@ -173,10 +173,28 @@ describe('elevenLabs', () => {
     expect(calls.length).toBeGreaterThanOrEqual(3);
     expect(out.toString()).toBe('ABCD'.slice(0, calls.length));
   });
-  it('cost(1000) gives 500 credits', () => {
+  it('cost(1000) gives 1000 credits and $0.08', () => {
     const c = elevenLabs('k', fakeFetch([]).f).cost(1000);
-    expect(c.credits).toBe(500);
-    expect(c.usd).toBeGreaterThan(0);
+    expect(c.credits).toBe(1000);
+    expect(c.usd).toBeCloseTo(0.08);
+  });
+  it('voices a conversation through Text to Dialogue with the v4 model', async () => {
+    const { f, calls } = fakeFetch([audio('dlg')]);
+    const out = await elevenLabs('KEY', f).synthesizeDialogue!([
+      { text: 'Hi there.', voice: 'vA' },
+      { text: 'Hello!', voice: 'vB' },
+    ]);
+    expect(out.toString()).toBe('dlg');
+    expect(calls[0]!.url).toContain('/v1/text-to-dialogue');
+    expect(calls[0]!.url).toContain('output_format=mp3_44100_128');
+    expect((calls[0]!.init.headers as Record<string, string>)['xi-api-key']).toBe('KEY');
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body).toEqual({ inputs: [{ text: 'Hi there.', voice_id: 'vA' }, { text: 'Hello!', voice_id: 'vB' }], model_id: 'eleven_v4' });
+  });
+  it('refuses a dialogue request over 2,000 characters before calling the API', async () => {
+    const { f, calls } = fakeFetch([]);
+    await expect(elevenLabs('k', f).synthesizeDialogue!([{ text: 'x'.repeat(2001), voice: 'v' }])).rejects.toThrow(/2001 characters/);
+    expect(calls).toHaveLength(0);
   });
   it('has 3 distinct default voices', () => {
     const v = elevenLabs('k', fakeFetch([]).f).defaultVoices;

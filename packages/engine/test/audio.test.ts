@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { renderChapter, probeDurationSeconds, runProcess } from '../src/audio.js';
+import { dialogueBatches, renderChapter, probeDurationSeconds, runProcess } from '../src/audio.js';
 import { ffmpegPcmToMp3 } from '../src/tts/gemini.js';
 import type { TtsProvider } from '../src/tts/types.js';
 
@@ -62,6 +62,45 @@ function meanVolumeDb(mp3: Buffer, start: number, duration: number): number {
   if (!m) throw new Error(`no volumedetect output: ${r.stderr}`);
   return Number(m[1]);
 }
+
+describe('renderChapter with a dialogue provider', () => {
+  it('sends consecutive lines together, splits at the character limit, and adds no pause inside a request', async () => {
+    const requests: Array<Array<{ text: string; voice: string }>> = [];
+    const tts: TtsProvider = {
+      id: 'elevenlabs',
+      defaultVoices: ['a', 'b', 'c'],
+      async synthesize() { throw new Error('line-by-line must not be used'); },
+      dialogueMaxChars: 25,
+      async synthesizeDialogue(lines) { requests.push(lines); return silent; },
+      cost: (c) => ({ usd: c }),
+    };
+    const out = await renderChapter(
+      { chapterIndex: 1, segments: [
+        { speaker: 'Teacher', text: 'Ten chars.' },   // 10
+        { speaker: 'Learner', text: 'Ok, I see.' },   // 10 -> 20 so far
+        { speaker: 'Teacher', text: 'Next part.' },   // would be 30 -> new request
+      ] },
+      tts, { Teacher: 'vT', Learner: 'vL' },
+    );
+    expect(requests).toEqual([
+      [{ text: 'Ten chars.', voice: 'vT' }, { text: 'Ok, I see.', voice: 'vL' }],
+      [{ text: 'Next part.', voice: 'vT' }],
+    ]);
+    expect(out.chars).toBe(30);
+    // Two 1 s clips plus one 0.35 s pause where the speaker changes between requests.
+    expect(out.seconds).toBeGreaterThan(2.2);
+    expect(out.seconds).toBeLessThan(2.55);
+  });
+  it('splits a single line longer than the limit at sentence ends', () => {
+    const batches = dialogueBatches(
+      { chapterIndex: 1, segments: [{ speaker: 'Narrator', text: 'One two three. Four five six. Seven eight.' }] },
+      20,
+    );
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) expect(b.reduce((n, l) => n + l.text.length, 0)).toBeLessThanOrEqual(20);
+    expect(batches.flat().map((l) => l.text).join(' ')).toBe('One two three. Four five six. Seven eight.');
+  });
+});
 
 describe('renderChapter loudness', () => {
   it('levels a loud and a quiet host to about the same loudness', async () => {

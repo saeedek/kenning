@@ -1,9 +1,17 @@
+export type DialogueLine = { text: string; voice: string };
+
 export interface TtsProvider {
   id: 'elevenlabs' | 'openai' | 'gemini';
   /** Three distinct voices; index = host order. */
   defaultVoices: string[];
   /** Returns mp3 audio. */
   synthesize(text: string, voice: string): Promise<Buffer>;
+  /**
+   * Optional: voices several lines as one natural conversation (returns mp3). Providers that have it are given
+   * consecutive lines whose text totals at most `dialogueMaxChars`.
+   */
+  synthesizeDialogue?(lines: DialogueLine[]): Promise<Buffer>;
+  dialogueMaxChars?: number;
   cost(chars: number): { usd: number; credits?: number };
 }
 

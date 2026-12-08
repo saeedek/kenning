@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Script } from './types.js';
 import type { TtsProvider } from './tts/types.js';
+import { chunkText } from './tts/chunk.js';
 
 const SILENCE_SECONDS = 0.35;
 const TIMEOUT_MS = 120_000;
@@ -74,6 +75,51 @@ export async function probeDurationSeconds(mp3: Buffer): Promise<number> {
   });
 }
 
+type Piece = { audio: Buffer; firstSpeaker: string; lastSpeaker: string };
+
+async function voiceLineByLine(script: Script, tts: TtsProvider, voices: Record<string, string>): Promise<Piece[]> {
+  const pieces: Piece[] = [];
+  for (const seg of script.segments) {
+    pieces.push({ audio: await tts.synthesize(seg.text, voices[seg.speaker]!), firstSpeaker: seg.speaker, lastSpeaker: seg.speaker });
+  }
+  return pieces;
+}
+
+/**
+ * Groups consecutive lines into requests of at most `dialogueMaxChars` characters (a longer line is split at
+ * sentence ends), so the provider voices each group as one conversation with natural turn-taking.
+ */
+export function dialogueBatches(
+  script: Script,
+  maxChars: number,
+): Array<Array<{ speaker: string; text: string }>> {
+  const batches: Array<Array<{ speaker: string; text: string }>> = [];
+  let current: Array<{ speaker: string; text: string }> = [];
+  let size = 0;
+  for (const seg of script.segments) {
+    for (const text of seg.text.length > maxChars ? chunkText(seg.text, maxChars) : [seg.text]) {
+      if (size + text.length > maxChars && current.length) {
+        batches.push(current);
+        current = [];
+        size = 0;
+      }
+      current.push({ speaker: seg.speaker, text });
+      size += text.length;
+    }
+  }
+  if (current.length) batches.push(current);
+  return batches;
+}
+
+async function voiceAsDialogue(script: Script, tts: TtsProvider, voices: Record<string, string>): Promise<Piece[]> {
+  const pieces: Piece[] = [];
+  for (const batch of dialogueBatches(script, tts.dialogueMaxChars ?? 2000)) {
+    const audio = await tts.synthesizeDialogue!(batch.map((l) => ({ text: l.text, voice: voices[l.speaker]! })));
+    pieces.push({ audio, firstSpeaker: batch[0]!.speaker, lastSpeaker: batch.at(-1)!.speaker });
+  }
+  return pieces;
+}
+
 export async function renderChapter(
   script: Script,
   tts: TtsProvider,
@@ -82,13 +128,10 @@ export async function renderChapter(
   for (const seg of script.segments) {
     if (!voices[seg.speaker]) throw new Error(`No voice configured for speaker "${seg.speaker}"`);
   }
-  let chars = 0;
-  const clips: Buffer[] = [];
-  for (const seg of script.segments) {
-    chars += seg.text.length;
-    clips.push(await tts.synthesize(seg.text, voices[seg.speaker]!));
-  }
-  if (clips.length === 0) throw new Error('Script has no segments');
+  if (script.segments.length === 0) throw new Error('Script has no segments');
+  const chars = script.segments.reduce((n, seg) => n + seg.text.length, 0);
+  const pieces = tts.synthesizeDialogue ? await voiceAsDialogue(script, tts, voices) : await voiceLineByLine(script, tts, voices);
+  const clips = pieces.map((p) => p.audio);
 
   const audio = await withTempDir(async (dir) => {
     const silence = join(dir, 'silence.wav');
@@ -103,7 +146,7 @@ export async function renderChapter(
       await writeFile(raw, clips[i]!);
       // Levelled lines stay uncompressed WAV until the final encode (and LAME can't take loudnorm's output on pure silence).
       await run('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-af', LOUDNORM_FILTER, '-ar', RATE, '-ac', '1', '-c:a', 'pcm_s16le', f]);
-      if (i > 0 && script.segments[i]!.speaker !== script.segments[i - 1]!.speaker) lines.push(`file '${silence}'`);
+      if (i > 0 && pieces[i]!.firstSpeaker !== pieces[i - 1]!.lastSpeaker) lines.push(`file '${silence}'`);
       lines.push(`file '${f}'`);
     }
     const list = join(dir, 'list.txt');

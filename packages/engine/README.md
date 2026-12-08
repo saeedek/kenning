@@ -43,13 +43,13 @@ Reads `listen-test.yaml` (five 30 minute guides). Rows 4 (a PDF) and 5 (an artic
 
 ## Cost per run
 
-ElevenLabs charges 0.5 credits per character; a word is about 6 characters.
+ElevenLabs voices with Eleven v4 through Text to Dialogue (consecutive lines go in one request of up to 2,000 characters, so the hosts sound like a real conversation). v4 charges 1 credit per character; a word is about 6 characters.
 
-- One 30 minute guide at normal pace: about 4,500 words, 27,000 characters, 13,500 credits.
-- Full listen test (five guides, rows 1 to 4 at normal pace and row 5 fast at 5,400 words): (4 x 4,500 + 5,400) = 23,400 words, about 70,200 credits, out of a 121k monthly allowance. Only one voicing per guide uses ElevenLabs.
+- One 30 minute guide at normal pace: about 4,500 words, 27,000 characters, 27,000 credits.
+- Full listen test (five guides, rows 1 to 4 at normal pace and row 5 fast at 5,400 words): (4 x 4,500 + 5,400) = 23,400 words, about 140,400 credits: more than the 121k monthly allowance and the default 100,000 limit, so shorten the rows before running it. Only one voicing per guide uses ElevenLabs.
 - Claude: roughly $0.30 to $1 per 30 minute guide (outline, chapters, fact check), so a few dollars for the listen test. OpenAI and Gemini voicing add a small amount per guide; `report.json` has exact figures.
 
-Spend guard: before any audio is made, the estimated credits (words x 6 x 0.5, summed over the batch) are compared with `ELEVENLABS_CREDIT_LIMIT`. If the estimate is higher, the command refuses and makes no TTS call.
+Spend guard: before any audio is made, the estimated credits (words x 6 x 1, summed over the batch) are compared with `ELEVENLABS_CREDIT_LIMIT`. If the estimate is higher, the command refuses and makes no TTS call.
 
 ## Tests
 

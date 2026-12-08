@@ -89,8 +89,8 @@ describe('writeGuideFolder', () => {
 });
 
 describe('spend guard', () => {
-  it('estimates words x 6 x 0.5', () => {
-    expect(estimateCredits(outline, 'normal')).toBe(3000);
+  it('estimates words x 6 x 1 (v4 credits)', () => {
+    expect(estimateCredits(outline, 'normal')).toBe(6000);
   });
   it('reads the limit, defaulting to 100000 when unset or empty', () => {
     expect(creditLimit({})).toBe(100000);
@@ -149,7 +149,7 @@ describe('assertKeys', () => {
 describe('listen test runs', () => {
   const mkReq = (topic: string) => GuideRequestSchema.parse({ topic, minutes: 30 });
   const rows: Row[] = [{ n: 1, req: mkReq('one') }, { n: 2, req: mkReq('two') }];
-  // 4,500 words per guide -> 13,500 ElevenLabs credits each, same as the request estimate.
+  // 4,500 words per guide -> 27,000 ElevenLabs credits each, same as the request estimate.
   const guideOutline: Outline = {
     title: 'G',
     chapters: [
@@ -233,10 +233,10 @@ describe('listen test runs', () => {
   it('counts only ElevenLabs work still to do in the spend guard', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kn-lt-'));
     // One guide's worth of credits fits; two do not.
-    await expect(runListenTest(rows, deps(dir, harness(), 20_000))).rejects.toThrow(/ELEVENLABS_CREDIT_LIMIT/);
-    await runListenTest([rows[0]!], deps(dir, harness(), 20_000));
+    await expect(runListenTest(rows, deps(dir, harness(), 40_000))).rejects.toThrow(/ELEVENLABS_CREDIT_LIMIT/);
+    await runListenTest([rows[0]!], deps(dir, harness(), 40_000));
     const h = harness();
-    await runListenTest(rows, deps(dir, h, 20_000));
+    await runListenTest(rows, deps(dir, h, 40_000));
     expect(h.generated).toEqual(['two:openai']);
   });
 });

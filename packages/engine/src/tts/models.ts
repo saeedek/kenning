@@ -1,10 +1,13 @@
 // Prices and model ids checked against provider docs on 2026-12-08.
 
-export const ELEVENLABS_MODEL = 'eleven_flash_v2_5';
-/** Credits per character for Flash v2.5. */
-export const ELEVENLABS_CREDITS_PER_CHAR = 0.5;
-/** Pay-as-you-go Flash/Turbo: $0.04 per 1K characters (elevenlabs.io/pricing/api, 2026-12-08). */
-export const ELEVENLABS_USD_PER_CHAR = 0.04 / 1000;
+/** Eleven v4: chosen by Saeed by ear on 2026-12-08 (Flash sounded unnatural). Used for single lines and Text to Dialogue. */
+export const ELEVENLABS_MODEL = 'eleven_v4';
+/** Credits per character for v4 (1 credit per character, twice Flash). */
+export const ELEVENLABS_CREDITS_PER_CHAR = 1;
+/** Pay-as-you-go v4/v3/Multilingual: $0.08 per 1K characters (elevenlabs.io/pricing/api, 2026-12-08). */
+export const ELEVENLABS_USD_PER_CHAR = 0.08 / 1000;
+/** Text to Dialogue: total characters of all inputs per request (elevenlabs.io/docs/api-reference/text-to-dialogue). */
+export const ELEVENLABS_DIALOGUE_MAX_CHARS = 2000;
 export const ELEVENLABS_OUTPUT_FORMAT = 'mp3_44100_128';
 /** Premade English voices: Rachel, Adam, Antoni... ids from ElevenLabs default library. */
 export const ELEVENLABS_DEFAULT_VOICES = [
