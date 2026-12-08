@@ -101,4 +101,52 @@ describe('AnthropicLlm', () => {
     await expect(new AnthropicLlm('k', stub('no json').client).json(opts)).rejects.toBeInstanceOf(LlmJsonError);
     await expect(new AnthropicLlm('k', stub('{"x":"a"}').client).json(opts)).rejects.toBeInstanceOf(LlmJsonError);
   });
+
+  const scripted = (turns: Array<{ text: string; stop: string; ws?: number }>) => {
+    const seen: Array<{ messages: unknown[] }> = [];
+    let n = 0;
+    const client: AnthropicLike = {
+      messages: {
+        create: async (p) => {
+          seen.push({ messages: [...(p.messages as unknown[])] });
+          const t = turns[Math.min(n++, turns.length - 1)]!;
+          return {
+            content: [{ type: 'text', text: t.text }],
+            stop_reason: t.stop,
+            usage: { input_tokens: 10, output_tokens: 5, server_tool_use: { web_search_requests: t.ws ?? 0 } },
+          };
+        },
+      },
+    };
+    return { client, seen };
+  };
+
+  it('resumes on pause_turn, concatenates text and sums usage across turns', async () => {
+    const { client, seen } = scripted([
+      { text: '{"x":', stop: 'pause_turn', ws: 2 },
+      { text: '7}', stop: 'end_turn', ws: 1 },
+    ]);
+    const r = await new AnthropicLlm('k', client).json({ ...opts, webSearch: true });
+    expect(r.data).toEqual({ x: 7 });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]!.messages).toHaveLength(2);
+    expect(r.usage).toEqual({ model: 'claude-haiku-5-5', inputTokens: 20, outputTokens: 10, webSearches: 3 });
+  });
+
+  it('throws a named error when pause_turn continuations hit the cap', async () => {
+    const { client, seen } = scripted([{ text: '', stop: 'pause_turn' }]);
+    const err = await new AnthropicLlm('k', client).json(opts).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LlmJsonError);
+    expect((err as Error).message).toMatch(/pause_turn/);
+    expect((err as Error).message).toMatch(/5/);
+    expect(seen).toHaveLength(6);
+  });
+
+  it('names truncation when stop_reason is max_tokens', async () => {
+    const { client } = scripted([{ text: '{"x": 1', stop: 'max_tokens' }]);
+    const err = await new AnthropicLlm('k', client).json({ ...opts, maxTokens: 123 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LlmJsonError);
+    expect((err as Error).message).toMatch(/truncated/);
+    expect((err as Error).message).toMatch(/123/);
+  });
 });
