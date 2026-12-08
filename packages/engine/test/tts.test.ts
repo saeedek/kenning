@@ -1,0 +1,149 @@
+import { describe, it, expect } from 'vitest';
+import { chunkText } from '../src/tts/chunk.js';
+import { withRetry } from '../src/tts/retry.js';
+import { TtsError } from '../src/tts/types.js';
+import { elevenLabs } from '../src/tts/elevenlabs.js';
+import { openAiTts } from '../src/tts/openai.js';
+import { geminiTts } from '../src/tts/gemini.js';
+
+type Call = { url: string; init: RequestInit };
+function fakeFetch(responses: Array<() => Response>) {
+  const calls: Call[] = [];
+  const f = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    const next = responses.shift();
+    if (!next) throw new Error('no responses left');
+    return next();
+  }) as typeof fetch;
+  return { f, calls };
+}
+const audio = (s: string) => () => new Response(Buffer.from(s), { status: 200 });
+const status = (n: number, body = 'err') => () => new Response(body, { status: n });
+
+describe('chunkText', () => {
+  it('splits on sentence ends under the limit, never mid-word', () => {
+    const text = 'Alpha beta gamma. Delta epsilon zeta. Eta theta iota.';
+    const chunks = chunkText(text, 25);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(25);
+    expect(chunks.join(' ')).toBe(text);
+  });
+  it('splits an over-long sentence on word boundaries', () => {
+    const chunks = chunkText('one two three four five six seven', 10);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(10);
+    expect(chunks.join(' ')).toBe('one two three four five six seven');
+  });
+  it('returns one chunk for short text', () => {
+    expect(chunkText('Hi there.', 2500)).toEqual(['Hi there.']);
+  });
+});
+
+describe('withRetry', () => {
+  it('429, 429, 200 succeeds after 2 retries', async () => {
+    const { f, calls } = fakeFetch([status(429), status(429), audio('ok')]);
+    const tts = elevenLabs('k', f, { baseMs: 0 });
+    const out = await tts.synthesize('Hello.', 'v');
+    expect(out.toString()).toBe('ok');
+    expect(calls).toHaveLength(3);
+  });
+  it('400 fails at once with TtsError', async () => {
+    const { f, calls } = fakeFetch([status(400, 'bad voice')]);
+    const tts = elevenLabs('secret-key', f, { baseMs: 0 });
+    const err = await tts.synthesize('Hello.', 'v').catch((e) => e);
+    expect(err).toBeInstanceOf(TtsError);
+    expect(err.status).toBe(400);
+    expect(err.provider).toBe('elevenlabs');
+    expect(err.message).toContain('bad voice');
+    expect(err.message).not.toContain('secret-key');
+    expect(calls).toHaveLength(1);
+  });
+  it('503 x3 throws after 3 attempts', async () => {
+    const { f, calls } = fakeFetch([status(503), status(503), status(503), audio('x')]);
+    const tts = openAiTts('k', f, { baseMs: 0 });
+    await expect(tts.synthesize('Hello.', 'alloy')).rejects.toBeInstanceOf(TtsError);
+    expect(calls).toHaveLength(3);
+  });
+  it('retries network errors and truncates body to 300 chars', async () => {
+    let n = 0;
+    await expect(
+      withRetry(async () => { n++; if (n < 2) throw new TypeError('fetch failed'); return 'ok'; }, { baseMs: 0 }),
+    ).resolves.toBe('ok');
+    const { f } = fakeFetch([status(400, 'x'.repeat(1000))]);
+    const err = await elevenLabs('k', f, { baseMs: 0 }).synthesize('Hi.', 'v').catch((e) => e);
+    expect(err.message.length).toBeLessThan(450);
+  });
+});
+
+describe('elevenLabs', () => {
+  it('posts to the voice endpoint with flash model, mp3 and api key header', async () => {
+    const { f, calls } = fakeFetch([audio('mp3')]);
+    const tts = elevenLabs('KEY', f);
+    await tts.synthesize('Hello world.', 'voiceA');
+    expect(calls[0]!.url).toContain('/v1/text-to-speech/voiceA');
+    expect(calls[0]!.url).toContain('output_format=mp3_44100_128');
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers['xi-api-key']).toBe('KEY');
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body.model_id).toBe('eleven_flash_v2_5');
+    expect(body.text).toBe('Hello world.');
+  });
+  it('chunks long text and joins audio', async () => {
+    const text = Array.from({ length: 400 }, (_, i) => `Sentence number ${i}.`).join(' ');
+    expect(text.length).toBeGreaterThan(5000);
+    const { f, calls } = fakeFetch([audio('A'), audio('B'), audio('C'), audio('D')]);
+    const out = await elevenLabs('k', f).synthesize(text, 'v');
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    expect(out.toString()).toBe('ABCD'.slice(0, calls.length));
+  });
+  it('cost(1000) gives 500 credits', () => {
+    const c = elevenLabs('k', fakeFetch([]).f).cost(1000);
+    expect(c.credits).toBe(500);
+    expect(c.usd).toBeGreaterThan(0);
+  });
+  it('has 3 distinct default voices', () => {
+    const v = elevenLabs('k', fakeFetch([]).f).defaultVoices;
+    expect(new Set(v).size).toBe(3);
+  });
+});
+
+describe('openAiTts', () => {
+  it('posts gpt-4o-mini-tts with mp3 and bearer auth', async () => {
+    const { f, calls } = fakeFetch([audio('mp3')]);
+    const tts = openAiTts('KEY', f);
+    await tts.synthesize('Hello.', 'marin');
+    expect(calls[0]!.url).toBe('https://api.openai.com/v1/audio/speech');
+    expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer KEY');
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body).toMatchObject({ model: 'gpt-4o-mini-tts', voice: 'marin', response_format: 'mp3', input: 'Hello.' });
+    expect(tts.cost(1000).credits).toBeUndefined();
+    expect(new Set(tts.defaultVoices).size).toBe(3);
+  });
+});
+
+describe('geminiTts', () => {
+  it('requests AUDIO and converts PCM to mp3 via injected ffmpeg', async () => {
+    const pcm = Buffer.from([1, 2, 3, 4]);
+    const reply = () =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm.toString('base64') } }] } }] }),
+        { status: 200 },
+      );
+    const { f, calls } = fakeFetch([reply]);
+    const seen: Array<{ pcm: Buffer; opts: { sampleRate: number; channels: number } }> = [];
+    const ffmpeg = async (p: Buffer, opts: { sampleRate: number; channels: number }) => {
+      seen.push({ pcm: p, opts });
+      return Buffer.from('MP3');
+    };
+    const tts = geminiTts('KEY', f, ffmpeg);
+    const out = await tts.synthesize('Hello.', 'Kore');
+    expect(out.toString()).toBe('MP3');
+    expect(seen[0]!.pcm.equals(pcm)).toBe(true);
+    expect(seen[0]!.opts).toEqual({ sampleRate: 24000, channels: 1 });
+    expect(calls[0]!.url).toContain('gemini-2.5-flash-preview-tts:generateContent');
+    expect((calls[0]!.init.headers as Record<string, string>)['x-goog-api-key']).toBe('KEY');
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body.generationConfig.responseModalities).toEqual(['AUDIO']);
+    expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Kore');
+    expect(tts.cost(1000).credits).toBeUndefined();
+  });
+});
