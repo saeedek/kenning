@@ -50,16 +50,50 @@ describe('renderChapter', () => {
   });
 });
 
+function tone(volume: number): Buffer {
+  const r = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=440:sample_rate=44100:duration=2`, '-af', `volume=${volume}`, '-ac', '1', '-b:a', '128k', '-f', 'mp3', 'pipe:1'], { maxBuffer: 1 << 24 });
+  if (r.status !== 0) throw new Error(`ffmpeg failed: ${r.stderr}`);
+  return r.stdout;
+}
+
+function meanVolumeDb(mp3: Buffer, start: number, duration: number): number {
+  const r = spawnSync('ffmpeg', ['-v', 'info', '-ss', String(start), '-t', String(duration), '-i', 'pipe:0', '-af', 'volumedetect', '-f', 'null', '-'], { input: mp3, maxBuffer: 1 << 24 });
+  const m = /mean_volume: (-?[\d.]+) dB/.exec(r.stderr.toString());
+  if (!m) throw new Error(`no volumedetect output: ${r.stderr}`);
+  return Number(m[1]);
+}
+
+describe('renderChapter loudness', () => {
+  it('levels a loud and a quiet host to about the same loudness', async () => {
+    const loud = tone(1.0);
+    const quiet = tone(0.05); // about 26 dB quieter
+    const tts: TtsProvider = {
+      id: 'elevenlabs',
+      defaultVoices: ['a', 'b', 'c'],
+      async synthesize(_t, voice) { return voice === 'loud' ? loud : quiet; },
+      cost: (c) => ({ usd: c }),
+    };
+    const out = await renderChapter(
+      { chapterIndex: 1, segments: [{ speaker: 'Teacher', text: 'one' }, { speaker: 'Learner', text: 'two' }] },
+      tts, { Teacher: 'loud', Learner: 'quiet' },
+    );
+    expect(Math.abs(meanVolumeDb(loud, 0.5, 1) - meanVolumeDb(quiet, 0.5, 1))).toBeGreaterThan(20);
+    const first = meanVolumeDb(out.audio, 0.5, 1);
+    const second = meanVolumeDb(out.audio, 2.85, 1);
+    expect(Math.abs(first - second)).toBeLessThan(2);
+  });
+});
+
 describe('runProcess', () => {
   it('pipes input to stdin and returns stdout as a buffer', async () => {
-    const out = await runProcess('cat', [], { input: Buffer.from('hello') });
+    const out = await runProcess(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], { input: Buffer.from('hello') });
     expect(out.toString()).toBe('hello');
   });
   it('kills the process and rejects after the timeout', async () => {
-    await expect(runProcess('sleep', ['5'], { timeoutMs: 50 })).rejects.toThrow(/sleep timed out/);
+    await expect(runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { timeoutMs: 50 })).rejects.toThrow(/timed out/);
   });
   it('rejects with the exit code and stderr tail', async () => {
-    await expect(runProcess('sh', ['-c', 'echo nope >&2; exit 3'])).rejects.toThrow(/code 3: nope/);
+    await expect(runProcess(process.execPath, ['-e', 'process.stderr.write("nope"); process.exit(3)'])).rejects.toThrow(/code 3: nope/);
   });
 });
 

@@ -17,6 +17,7 @@ Put your keys in a local `.env` file in `packages/engine/`. It is git-ignored: n
 | `OPENAI_API_KEY` | `--voice openai` |
 | `GEMINI_API_KEY` | `--voice gemini` |
 | `ELEVENLABS_CREDIT_LIMIT` | Spend guard, default 100000 when unset or empty |
+| `ELEVENLABS_VOICES` / `OPENAI_VOICES` / `GEMINI_VOICES` | Optional. Voice ids separated by commas, in host order (Teacher, Learner, Expert; one host uses the first). Unset means the built-in voices. A guide needs at least as many voices as hosts. ElevenLabs voices must be in your My Voices. |
 
 A command that is missing a key stops before any paid call and names the variable.
 

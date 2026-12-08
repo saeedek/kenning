@@ -4,7 +4,7 @@ import { ZodError } from 'zod';
 import { AnthropicLlm } from '../llm/anthropic.js';
 import { makeGuide } from '../pipeline.js';
 import { GuideRequestSchema, type GuideRequest } from '../types.js';
-import { assertKeys, loadDotEnv, makeProvider, VOICES, type VoiceId } from './env.js';
+import { assertEnoughVoices, assertKeys, loadDotEnv, makeProvider, VOICES, type VoiceId } from './env.js';
 import { assertWithinCreditLimit, creditLimit, estimateCredits, estimateRequestCredits, writeGuideFolder } from './write-output.js';
 
 export type GuideArgs = { req: GuideRequest; voice: VoiceId; out: string };
@@ -65,6 +65,7 @@ async function main(): Promise<void> {
   const limit = creditLimit(process.env);
   if (voice === 'elevenlabs') assertWithinCreditLimit(estimateRequestCredits(req), limit);
   const tts = makeProvider(voice, process.env);
+  assertEnoughVoices(tts, req.hosts, voice);
   const result = await makeGuide(
     req,
     { llm: new AnthropicLlm(process.env.ANTHROPIC_API_KEY!), tts, fetch, readFile },

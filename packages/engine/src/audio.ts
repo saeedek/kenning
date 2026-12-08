@@ -8,6 +8,8 @@ import type { TtsProvider } from './tts/types.js';
 const SILENCE_SECONDS = 0.35;
 const TIMEOUT_MS = 120_000;
 const RATE = '44100';
+/** Every spoken line is levelled to this loudness (EBU R128 single pass) so hosts sound equally loud. */
+export const LOUDNORM_FILTER = 'loudnorm=I=-16:TP=-1.5:LRA=11';
 
 /**
  * Spawn a command, optionally piping `input` to stdin; resolves stdout. Killed and rejected after `timeoutMs`
@@ -89,15 +91,18 @@ export async function renderChapter(
   if (clips.length === 0) throw new Error('Script has no segments');
 
   const audio = await withTempDir(async (dir) => {
-    const silence = join(dir, 'silence.mp3');
+    const silence = join(dir, 'silence.wav');
     await run('ffmpeg', [
       '-v', 'error', '-y', '-f', 'lavfi', '-i', `anullsrc=r=${RATE}:cl=mono`,
-      '-t', String(SILENCE_SECONDS), '-ar', RATE, '-ac', '1', '-b:a', '128k', silence,
+      '-t', String(SILENCE_SECONDS), '-ar', RATE, '-ac', '1', '-c:a', 'pcm_s16le', silence,
     ]);
     const lines: string[] = [];
     for (let i = 0; i < clips.length; i++) {
-      const f = join(dir, `seg${i}.mp3`);
-      await writeFile(f, clips[i]!);
+      const raw = join(dir, `raw${i}.mp3`);
+      const f = join(dir, `seg${i}.wav`);
+      await writeFile(raw, clips[i]!);
+      // Levelled lines stay uncompressed WAV until the final encode (and LAME can't take loudnorm's output on pure silence).
+      await run('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-af', LOUDNORM_FILTER, '-ar', RATE, '-ac', '1', '-c:a', 'pcm_s16le', f]);
       if (i > 0 && script.segments[i]!.speaker !== script.segments[i - 1]!.speaker) lines.push(`file '${silence}'`);
       lines.push(`file '${f}'`);
     }

@@ -9,7 +9,7 @@ export const ELEVENLABS_OUTPUT_FORMAT = 'mp3_44100_128';
 /** Premade English voices: Rachel, Adam, Antoni... ids from ElevenLabs default library. */
 export const ELEVENLABS_DEFAULT_VOICES = [
   '21m00Tcm4TlvDq8ikWAM', // Rachel
-  'pNInz6obpgDQGcFmaJgB', // Adam
+  'iP95p4xoKVk53GoZ742B', // Chris (replaces Adam, the voice heard everywhere on social media)
   'EXAVITQu4vr4xnSDxMaL', // Sarah
 ];
 

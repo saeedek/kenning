@@ -10,7 +10,7 @@ import type { Llm } from '../llm/types.js';
 import { makeGuide, revoiceGuide, type GuideResult } from '../pipeline.js';
 import type { TtsProvider } from '../tts/types.js';
 import { GuideRequestSchema, type ChapterResult, type GuideReport, type GuideRequest } from '../types.js';
-import { assertKeys, loadDotEnv, makeProvider, VOICES } from './env.js';
+import { assertEnoughVoices, assertKeys, loadDotEnv, makeProvider, VOICES } from './env.js';
 import { describeZod } from './guide.js';
 import { assertWithinCreditLimit, creditLimit, estimateCredits, estimateRequestCredits, writeGuideFolder } from './write-output.js';
 
@@ -247,9 +247,12 @@ async function main(): Promise<void> {
   loadDotEnv();
   const rows = parseRows(await readFile('listen-test.yaml', 'utf8'));
   assertKeys([...VOICES], process.env);
+  const providers = VOICES.map((v) => makeProvider(v, process.env));
+  const maxHosts = Math.max(1, ...rows.map((r) => r.req?.hosts ?? 1));
+  providers.forEach((p, i) => assertEnoughVoices(p, maxHosts, VOICES[i]!));
   const summary = await runListenTest(rows, {
     llm: new AnthropicLlm(process.env.ANTHROPIC_API_KEY!),
-    providers: VOICES.map((v) => makeProvider(v, process.env)),
+    providers,
     limit: creditLimit(process.env),
     outDir: 'out/listen-test',
     fetch,

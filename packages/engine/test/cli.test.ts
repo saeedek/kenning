@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseGuideArgs } from '../src/cli/guide.js';
-import { assertKeys, VOICES } from '../src/cli/env.js';
+import { assertEnoughVoices, assertKeys, makeProvider, voicesFromEnv, VOICES } from '../src/cli/env.js';
 import { mmss, parseRows, runListenTest, summaryMarkdown } from '../src/cli/listen-test.js';
 import {
   assertWithinCreditLimit,
@@ -238,5 +238,23 @@ describe('listen test runs', () => {
     const h = harness();
     await runListenTest(rows, deps(dir, h, 20_000));
     expect(h.generated).toEqual(['two:openai']);
+  });
+});
+
+describe('voice choice', () => {
+  it('reads <PROVIDER>_VOICES as a comma list in host order', () => {
+    expect(voicesFromEnv('elevenlabs', { ELEVENLABS_VOICES: ' a1, b2 ,c3 ' })).toEqual(['a1', 'b2', 'c3']);
+    expect(voicesFromEnv('elevenlabs', { ELEVENLABS_VOICES: '' })).toBeUndefined();
+    expect(voicesFromEnv('gemini', {})).toBeUndefined();
+  });
+  it('makeProvider uses the configured voices instead of the built-in ones', () => {
+    const p = makeProvider('elevenlabs', { ELEVENLABS_API_KEY: 'k', ELEVENLABS_VOICES: 'x,y' });
+    expect(p.defaultVoices).toEqual(['x', 'y']);
+    expect(makeProvider('elevenlabs', { ELEVENLABS_API_KEY: 'k' }).defaultVoices).toHaveLength(3);
+  });
+  it('refuses when a guide has more hosts than voices', () => {
+    const p = makeProvider('elevenlabs', { ELEVENLABS_API_KEY: 'k', ELEVENLABS_VOICES: 'x,y' });
+    expect(() => assertEnoughVoices(p, 2, 'elevenlabs')).not.toThrow();
+    expect(() => assertEnoughVoices(p, 3, 'elevenlabs')).toThrow(/3 hosts need 3 voices.*ELEVENLABS_VOICES lists 2/);
   });
 });
