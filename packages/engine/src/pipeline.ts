@@ -4,6 +4,7 @@ import { CostLedger } from './cost.js';
 import { hostRoles } from './hosts.js';
 import type { Llm, LlmUsage } from './llm/types.js';
 import { planOutline } from './outline.js';
+import { DISCLOSURE_LINE } from './prompts/chapter.js';
 import { gatherSources } from './sources/index.js';
 import type { TtsProvider } from './tts/types.js';
 import type { ChapterResult, GuideReport, GuideRequest, Outline, Script, Source } from './types.js';
@@ -25,6 +26,16 @@ export type PipelineEvents = {
 };
 
 export type GuideResult = { outline: Outline; chapters: ChapterResult[]; sources: Source[]; report: GuideReport };
+
+/** Chapter 1 must open with the AI disclosure, spoken by the first host. Repairs the script if the model dropped it. */
+export function ensureDisclosure(script: Script, firstRole: string): Script {
+  const [head, ...rest] = script.segments;
+  if (head?.speaker === firstRole && head.text.trimStart().startsWith(DISCLOSURE_LINE)) return script;
+  if (head?.speaker === firstRole) {
+    return { ...script, segments: [{ ...head, text: `${DISCLOSURE_LINE} ${head.text.trimStart()}` }, ...rest] };
+  }
+  return { ...script, segments: [{ speaker: firstRole, text: DISCLOSURE_LINE }, ...script.segments] };
+}
 
 const BODY_CONCURRENCY = 3;
 const MIN_RECAP_WORDS = 150;
@@ -75,8 +86,12 @@ export async function makeGuide(
   const outline = planned.outline;
   events.onOutline?.(outline);
 
-  const voices = voiceMap(hostRoles(req.hosts), deps.tts, deps.voices);
+  const roles = hostRoles(req.hosts);
+  const voices = voiceMap(roles, deps.tts, deps.voices);
   const results = new Map<number, ChapterResult>();
+  const body = outline.chapters.filter((c) => !c.isRecap);
+  const recap = outline.chapters.find((c) => c.isRecap);
+  const firstIndex = body[0]?.index ?? 1;
   let firstChapterMs = 0;
 
   const produce = async (index: number, outlineForWrite: Outline): Promise<void> => {
@@ -87,15 +102,16 @@ export async function makeGuide(
       addUsage(written.usage);
       const checked = await factCheckChapter(written.script, sources, deps.llm);
       addUsage(checked.usage);
-      const rendered = await render(checked.script, deps.tts, voices);
+      const script = index === firstIndex ? ensureDisclosure(checked.script, roles[0]!) : checked.script;
+      const rendered = await render(script, deps.tts, voices);
       ledger.addTts(deps.tts.id, rendered.chars, deps.tts.cost(rendered.chars));
       const result: ChapterResult = {
         index,
         title: chapter.title,
         audio: rendered.audio,
         seconds: rendered.seconds,
-        words: countWords(checked.script),
-        script: checked.script,
+        words: countWords(script),
+        script,
       };
       results.set(index, result);
       if (index === 1) firstChapterMs = now() - start;
@@ -106,11 +122,8 @@ export async function makeGuide(
     }
   };
 
-  const body = outline.chapters.filter((c) => !c.isRecap);
-  const recap = outline.chapters.find((c) => c.isRecap);
-
   // Chapter 1 alone, so the listener can start early.
-  await produce(body[0]?.index ?? 1, outline);
+  await produce(firstIndex, outline);
   await runLimited(
     body.slice(1).map((c) => () => produce(c.index, outline)),
     BODY_CONCURRENCY,

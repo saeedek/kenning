@@ -127,5 +127,20 @@ export async function factCheckChapter(
     issues.push('Fact-check correction rejected: it introduced speakers not in the original script; kept the original.');
     return { script, issues, usage };
   }
-  return { script: { chapterIndex: script.chapterIndex, segments: res.data.segments }, issues, usage };
+  const corrected: Script = { chapterIndex: script.chapterIndex, segments: res.data.segments };
+  if (corrected.segments.length !== script.segments.length) {
+    issues.push(
+      `Fact-check correction rejected: it changed the segment count from ${script.segments.length} to ${corrected.segments.length}; kept the original.`,
+    );
+    return { script, issues, usage };
+  }
+  const before = countWords(script);
+  const after = countWords(corrected);
+  if (Math.abs(after - before) > before * WORD_TOLERANCE) {
+    issues.push(
+      `Fact-check correction rejected: it changed the word count from ${before} to ${after} (more than 15%); kept the original.`,
+    );
+    return { script, issues, usage };
+  }
+  return { script: corrected, issues, usage };
 }

@@ -147,4 +147,44 @@ describe('factCheckChapter', () => {
     expect(r.script).toEqual(script);
     expect(r.issues.some((i) => /rejected/i.test(i))).toBe(true);
   });
+
+  it('rejects a correction that changes the segment count', async () => {
+    const llm = new FakeLlm([
+      {
+        segments: [
+          { speaker: 'Teacher', text: 'Light is fast.' },
+          { speaker: 'Learner', text: 'Really?' },
+          { speaker: 'Teacher', text: 'Yes.' },
+        ],
+        changes: [{ segment: 1, claim: 'c', problem: 'p', fix: 'f' }],
+      },
+    ]);
+    const r = await factCheckChapter(script, [], llm);
+    expect(r.script).toEqual(script);
+    expect(r.issues).toContain('c: p → f');
+    expect(r.issues.some((i) => /rejected.*segment count/i.test(i))).toBe(true);
+  });
+
+  it('rejects a correction that moves the word count more than 15%', async () => {
+    const long: Script = {
+      chapterIndex: 2,
+      segments: [
+        { speaker: 'Teacher', text: words(100) },
+        { speaker: 'Learner', text: words(100) },
+      ],
+    };
+    const shrunk = new FakeLlm([
+      { segments: [{ speaker: 'Teacher', text: words(60) }, { speaker: 'Learner', text: words(100) }], changes: [] },
+    ]);
+    const r = await factCheckChapter(long, [], shrunk);
+    expect(r.script).toEqual(long);
+    expect(r.issues.some((i) => /rejected.*word count/i.test(i))).toBe(true);
+
+    const within = new FakeLlm([
+      { segments: [{ speaker: 'Teacher', text: words(80) }, { speaker: 'Learner', text: words(100) }], changes: [] },
+    ]);
+    const ok = await factCheckChapter(long, [], within);
+    expect(countWords(ok.script)).toBe(180);
+    expect(ok.issues).toEqual([]);
+  });
 });

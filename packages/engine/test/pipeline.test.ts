@@ -8,6 +8,10 @@ const h = vi.hoisted(() => ({
   log: [] as string[],
   writeOutlines: [] as unknown[],
   previous: {} as Record<number, string | undefined>,
+  speaker: 'Narrator',
+  lead: '',
+  issues: [] as string[],
+  warnings: [] as string[],
 }));
 
 vi.mock('../src/outline.js', async () => {
@@ -40,18 +44,19 @@ vi.mock('../src/chapter.js', async (orig) => {
       h.previous[index] = prev;
       await new Promise((r) => setTimeout(r, 5));
       const words = outline.chapters.find((c) => c.index === index)!.words;
-      const script: Script = { chapterIndex: index, segments: [{ speaker: 'Narrator', text: Array(words).fill('w').join(' ') }] };
-      return { script, usage: [{ model: 'claude-sonnet-5-5', inputTokens: 10, outputTokens: 10, webSearches: 0 }], warnings: [] };
+      const script: Script = { chapterIndex: index, segments: [{ speaker: h.speaker, text: h.lead + Array(words).fill('w').join(' ') }] };
+      return { script, usage: [{ model: 'claude-sonnet-5-5', inputTokens: 10, outputTokens: 10, webSearches: 0 }], warnings: [...h.warnings] };
     },
     factCheckChapter: async (script: Script) => ({
       script,
-      issues: [],
+      issues: [...h.issues],
       usage: [{ model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 10, webSearches: 0 }],
     }),
   };
 });
 
 const { makeGuide, revoiceGuide } = await import('../src/pipeline.js');
+const { DISCLOSURE_LINE } = await import('../src/prompts/chapter.js');
 
 const req = GuideRequestSchema.parse({ topic: 'Black holes', minutes: 30 });
 const tts: TtsProvider = {
@@ -78,6 +83,10 @@ beforeEach(() => {
   h.log.length = 0;
   h.writeOutlines.length = 0;
   h.previous = {};
+  h.speaker = 'Narrator';
+  h.lead = '';
+  h.issues = [];
+  h.warnings = [];
   maxInFlight = 0;
 });
 
@@ -138,6 +147,31 @@ describe('makeGuide', () => {
     expect(res.report.firstChapterMs).toBeLessThan(res.report.totalMs);
     expect(res.report.costs.some((c) => c.kind === 'tts' && c.provider === 'openai')).toBe(true);
     expect(res.report.costs.some((c) => c.kind === 'llm' && c.model === 'claude-haiku-5-5')).toBe(true);
+  });
+
+  it('prefixes the disclosure line when chapter 1 opens with the first host but omits it', async () => {
+    const res = await makeGuide(req, { ...base, render: makeRender() });
+    const first = res.chapters[0]!.script.segments;
+    expect(first).toHaveLength(1);
+    expect(first[0]!.speaker).toBe('Narrator');
+    expect(first[0]!.text.startsWith(`${DISCLOSURE_LINE} w w`)).toBe(true);
+    expect(res.chapters[1]!.script.segments[0]!.text.startsWith(DISCLOSURE_LINE)).toBe(false);
+  });
+
+  it('prepends a disclosure segment for the first host when another host opens chapter 1', async () => {
+    h.speaker = 'Learner';
+    const res = await makeGuide({ ...req, hosts: 2 }, { ...base, render: makeRender() });
+    const first = res.chapters[0]!.script.segments;
+    expect(first[0]).toEqual({ speaker: 'Teacher', text: DISCLOSURE_LINE });
+    expect(first[1]!.speaker).toBe('Learner');
+  });
+
+  it('leaves chapter 1 alone when it already starts with the disclosure line', async () => {
+    h.lead = `${DISCLOSURE_LINE} `;
+    const res = await makeGuide({ ...req, minutes: 5 }, { ...base, render: makeRender() });
+    const segs = res.chapters[0]!.script.segments;
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.text.split(DISCLOSURE_LINE)).toHaveLength(2); // exactly once
   });
 
   it('rejects with the chapter index when a chapter fails', async () => {
