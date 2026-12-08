@@ -16,7 +16,7 @@ export function buildOutlinePrompt(
 
   const parts: string[] = [
     'Plan an audio guide about this topic:',
-    wrapUntrusted('topic', req.topic),,
+    wrapUntrusted('topic', req.topic),
     `Level: ${req.level}. Style: ${req.style}. Total length: ${req.minutes} minutes. Hosts: ${hostRoles(req.hosts).join(', ')}.`,
     '',
     `Use exactly ${n} chapters with these lengths, in order:`,
