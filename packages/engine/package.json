@@ -1,0 +1,14 @@
+{
+  "name": "engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "guide": "tsx src/cli/guide.ts",
+    "listen-test": "tsx src/cli/listen-test.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}
