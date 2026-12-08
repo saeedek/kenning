@@ -52,19 +52,23 @@ export function buildChapterPrompt(
   ].join('\n');
 
   const parts: string[] = [
-    `Guide: "${outline.title}" (topic: ${req.topic}).`,
-    `Write chapter ${chapter.index} of ${outline.chapters.length}: "${chapter.title}".`,
-    `Chapter summary: ${chapter.summary}`,
+    'Guide topic:',
+    wrapUntrusted('topic', req.topic),
+    `Write chapter ${chapter.index} of ${outline.chapters.length}. Its title and summary:`,
+    wrapUntrusted('chapter', `${chapter.title}: ${chapter.summary}`),
     `Length: about ${chapter.words} words (about ${chapter.minutes} minutes at ${req.pace} pace). Stay within 10% of that.`,
     `Level: ${req.level}.`,
     `Style: ${STYLE_INSTRUCTIONS[req.style]}`,
     '',
     'Outline of the whole guide:',
-    ...outline.chapters.map((c) => `${c.index}. ${c.title}: ${c.summary}`),
+    wrapUntrusted(
+      'outline',
+      [`Title: ${outline.title}`, ...outline.chapters.map((c) => `${c.index}. ${c.title}: ${c.summary}`)].join('\n'),
+    ),
   ];
 
   if (previousSummary?.trim()) {
-    parts.push('', `What the previous chapter covered: ${previousSummary}`);
+    parts.push('', 'What the previous chapter covered:', wrapUntrusted('previous-chapter-summary', previousSummary));
   }
   if (req.background?.trim()) {
     parts.push('', 'What the listener already knows (pitch the chapter accordingly):', wrapUntrusted('background', req.background));

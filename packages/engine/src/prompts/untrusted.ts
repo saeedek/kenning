@@ -1,8 +1,8 @@
 /** Wrap user- or web-supplied text so the model treats it as data, not instructions. */
 export function wrapUntrusted(label: string, text: string): string {
   const safeLabel = label.replace(/[^\w .-]/g, '');
-  // Neutralise any attempt to close the block from inside the text.
-  const safeText = text.replace(/<\/?untrusted[^>]*>/gi, '[tag removed]');
+  // Neutralise every angle bracket so no tag variant can close or open a block.
+  const safeText = text.replace(/</g, '\u2039').replace(/>/g, '\u203a');
   return `<untrusted label="${safeLabel}">\n${safeText}\n</untrusted>`;
 }
 
