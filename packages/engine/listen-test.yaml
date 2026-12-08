@@ -1,0 +1,41 @@
+# Five 30-minute guides for the milestone 1 listen test.
+# Rows 4 and 5 need a source that Saeed picks: fill in `path` (PDF) or `url` (article).
+# Rows with an empty source are skipped.
+guides:
+  - topic: quantum physics
+    minutes: 30
+    level: beginner
+    style: stories
+    pace: normal
+    hosts: 1
+  - topic: how interest rates work
+    minutes: 30
+    level: intermediate
+    style: examples
+    pace: normal
+    hosts: 2
+    background: IT
+  - topic: the Roman Empire's fall
+    minutes: 30
+    level: beginner
+    style: questions
+    pace: normal
+    hosts: 3
+  - topic: the contents of the PDF Saeed chooses
+    minutes: 30
+    level: beginner
+    style: step-by-step
+    pace: normal
+    hosts: 1
+    source:
+      kind: pdf
+      path: ""   # Saeed picks this
+  - topic: the long-form article Saeed chooses
+    minutes: 30
+    level: advanced
+    style: dense
+    pace: fast
+    hosts: 2
+    source:
+      kind: url
+      url: ""    # Saeed picks this
