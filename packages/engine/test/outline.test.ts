@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { FakeLlm } from '../src/llm/fake.js';
+import { AnthropicLlm, LlmJsonError, type AnthropicLike } from '../src/llm/anthropic.js';
+import { OutlineError, planOutline } from '../src/outline.js';
+import { planChapters, wordBudget } from '../src/length.js';
+import { GuideRequestSchema } from '../src/types.js';
+
+const req = GuideRequestSchema.parse({ topic: 'Black holes', minutes: 20, pace: 'relaxed' });
+const reply = (n: number) => ({
+  title: 'Black Holes',
+  chapters: Array.from({ length: n }, (_, i) => ({ title: `T${i + 1}`, summary: `S${i + 1}` })),
+});
+
+describe('planOutline', () => {
+  it('takes minutes and words from the plan, titles and summaries from the model', async () => {
+    const plan = planChapters(20);
+    const llm = new FakeLlm([reply(plan.length)]);
+    const { outline, usage } = await planOutline(req, [], llm);
+    expect(outline.title).toBe('Black Holes');
+    expect(outline.chapters.map((c) => c.index)).toEqual(plan.map((_, i) => i + 1));
+    expect(outline.chapters.map((c) => c.minutes)).toEqual(plan);
+    expect(outline.chapters.map((c) => c.words)).toEqual(plan.map((m) => wordBudget(m, 'relaxed')));
+    expect(outline.chapters[1]).toMatchObject({ title: 'T2', summary: 'S2' });
+    expect(outline.chapters.map((c) => c.isRecap)).toEqual(plan.map((_, i) => i === plan.length - 1));
+    expect(usage).toHaveLength(1);
+    expect(llm.calls[0]!.model).toBe('claude-sonnet-5-5');
+  });
+
+  it('retries once on wrong chapter count, then succeeds', async () => {
+    const n = planChapters(20).length;
+    const llm = new FakeLlm([reply(n + 1), reply(n)]);
+    const { outline, usage } = await planOutline(req, [], llm);
+    expect(outline.chapters).toHaveLength(n);
+    expect(llm.calls).toHaveLength(2);
+    expect(usage).toHaveLength(2);
+  });
+
+  it('throws OutlineError after exactly one retry', async () => {
+    const llm = new FakeLlm(() => reply(2));
+    await expect(planOutline(req, [], llm)).rejects.toBeInstanceOf(OutlineError);
+    expect(llm.calls).toHaveLength(2);
+  });
+
+  it('treats schema failure (LlmJsonError) as retryable', async () => {
+    const n = planChapters(20).length;
+    const llm = new FakeLlm([{ nope: true }, reply(n)]);
+    await expect(planOutline(req, [], llm)).resolves.toBeDefined();
+    expect(llm.calls).toHaveLength(2);
+  });
+});
+
+describe('FakeLlm', () => {
+  it('throws when the queue is exhausted and validates through the schema', async () => {
+    const llm = new FakeLlm([{ a: 1 }]);
+    const opts = { model: 'm', system: 's', prompt: 'p', schema: z.object({ a: z.number() }) };
+    const r = await llm.json(opts);
+    expect(r.data).toEqual({ a: 1 });
+    expect(r.usage).toEqual({ model: 'm', inputTokens: 0, outputTokens: 0, webSearches: 0 });
+    await expect(llm.json(opts)).rejects.toThrow();
+    const bad = new FakeLlm([{ a: 'x' }]);
+    await expect(bad.json(opts)).rejects.toBeInstanceOf(LlmJsonError);
+  });
+});
+
+describe('AnthropicLlm', () => {
+  const stub = (text: string, extra: Record<string, unknown> = {}) => {
+    const seen: unknown[] = [];
+    const client: AnthropicLike = {
+      messages: {
+        create: async (p) => {
+          seen.push(p);
+          return {
+            content: [{ type: 'text', text }],
+            usage: { input_tokens: 11, output_tokens: 7, ...extra },
+          };
+        },
+      },
+    };
+    return { client, seen };
+  };
+  const schema = z.object({ x: z.number() });
+  const opts = { model: 'claude-haiku-5-5', system: 's', prompt: 'p', schema };
+
+  it('extracts the first JSON object from fenced / chatty text and maps usage', async () => {
+    const { client } = stub('Sure!\n```json\n{"x": 1, "s": "a } b"}\n```\n{"x": 2}');
+    const llm = new AnthropicLlm('k', client);
+    const r = await llm.json({ ...opts, schema: z.object({ x: z.number(), s: z.string() }) });
+    expect(r.data).toEqual({ x: 1, s: 'a } b' });
+    expect(r.usage).toEqual({ model: 'claude-haiku-5-5', inputTokens: 11, outputTokens: 7, webSearches: 0 });
+  });
+
+  it('counts web searches and adds the web search tool', async () => {
+    const { client, seen } = stub('{"x":1}', { server_tool_use: { web_search_requests: 3 } });
+    const r = await new AnthropicLlm('k', client).json({ ...opts, webSearch: true });
+    expect(r.usage.webSearches).toBe(3);
+    expect(JSON.stringify(seen[0])).toContain('web_search');
+  });
+
+  it('throws LlmJsonError on no JSON or schema mismatch', async () => {
+    await expect(new AnthropicLlm('k', stub('no json').client).json(opts)).rejects.toBeInstanceOf(LlmJsonError);
+    await expect(new AnthropicLlm('k', stub('{"x":"a"}').client).json(opts)).rejects.toBeInstanceOf(LlmJsonError);
+  });
+});

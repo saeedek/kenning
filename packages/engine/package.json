@@ -9,6 +9,7 @@
     "listen-test": "tsx src/cli/listen-test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
