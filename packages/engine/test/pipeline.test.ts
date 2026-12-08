@@ -40,7 +40,8 @@ vi.mock('../src/chapter.js', async (orig) => {
     ...actual,
     writeChapter: async (_req: unknown, outline: Outline, index: number, _s: unknown, _l: unknown, prev?: string) => {
       h.log.push(`write:${index}`);
-      h.writeOutlines.push([index, outline.chapters.find((c) => c.index === index)!.words]);
+      const ch = outline.chapters.find((c) => c.index === index)!;
+      h.writeOutlines.push([index, ch.words, ch.minutes]);
       h.previous[index] = prev;
       await new Promise((r) => setTimeout(r, 5));
       const words = outline.chapters.find((c) => c.index === index)!.words;
@@ -138,6 +139,23 @@ describe('makeGuide', () => {
     expect(res.report.targetSeconds).toBe(1800);
     expect(res.report.deviationPct).toBeCloseTo(((res.report.actualSeconds - 1800) / 1800) * 100, 6);
     expect(res.chapters.map((c) => c.index)).toEqual(res.outline.chapters.map((c) => c.index));
+  });
+
+  it('sets recap minutes from the adjusted words at the measured pace', async () => {
+    const res = await makeGuide(req, { ...base, render: makeRender(1.1) });
+    const recap = res.outline.chapters.find((c) => c.isRecap)!;
+    const [, words, minutes] = (h.writeOutlines as [number, number, number][]).find(([i]) => i === recap.index)!;
+    const measuredWpm = 150 / 1.1;
+    expect(minutes).toBe(Math.round((words / measuredWpm) * 10) / 10);
+    expect(minutes).not.toBe(recap.minutes);
+  });
+
+  it('clamps the recap to twice its planned words when audio runs fast', async () => {
+    const res = await makeGuide(req, { ...base, render: makeRender(0.5) });
+    const recap = res.outline.chapters.find((c) => c.isRecap)!;
+    const [, words, minutes] = (h.writeOutlines as [number, number, number][]).find(([i]) => i === recap.index)!;
+    expect(words).toBe(2 * recap.words);
+    expect(minutes).toBe(Math.round((words / 300) * 10) / 10);
   });
 
   it('measures firstChapterMs from start to chapter 1 and records costs', async () => {

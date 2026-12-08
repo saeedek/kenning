@@ -2,6 +2,7 @@ import { renderChapter } from './audio.js';
 import { countWords, factCheckChapter, writeChapter } from './chapter.js';
 import { CostLedger } from './cost.js';
 import { hostRoles } from './hosts.js';
+import { wpmFor } from './length.js';
 import type { Llm, LlmUsage } from './llm/types.js';
 import { planOutline } from './outline.js';
 import { DISCLOSURE_LINE } from './prompts/chapter.js';
@@ -134,14 +135,17 @@ export async function makeGuide(
     const done = [...results.values()];
     const secondsSoFar = done.reduce((s, c) => s + c.seconds, 0);
     const wordsSoFar = done.reduce((s, c) => s + c.words, 0);
-    const measuredWpm = secondsSoFar > 0 ? wordsSoFar / (secondsSoFar / 60) : 0;
-    const recapWords = Math.max(
-      MIN_RECAP_WORDS,
-      Math.round(((targetSeconds - secondsSoFar) / 60) * measuredWpm),
-    );
+    const measuredWpm = secondsSoFar > 0 ? wordsSoFar / (secondsSoFar / 60) : wpmFor(req.pace);
+    const wanted = Math.round(((targetSeconds - secondsSoFar) / 60) * measuredWpm);
+    // Never more than twice the planned recap, nor more than ten minutes of speech.
+    const ceiling = Math.min(2 * recap.words, Math.round(10 * measuredWpm));
+    const recapWords = Math.max(MIN_RECAP_WORDS, Math.min(wanted, ceiling));
+    const recapMinutes = Math.round((recapWords / measuredWpm) * 10) / 10;
     const adjusted: Outline = {
       ...outline,
-      chapters: outline.chapters.map((c) => (c.index === recap.index ? { ...c, words: recapWords } : c)),
+      chapters: outline.chapters.map((c) =>
+        c.index === recap.index ? { ...c, words: recapWords, minutes: recapMinutes } : c,
+      ),
     };
     await produce(recap.index, adjusted);
   }
