@@ -36,6 +36,29 @@ describe('chunkText', () => {
   it('returns one chunk for short text', () => {
     expect(chunkText('Hi there.', 2500)).toEqual(['Hi there.']);
   });
+  it('keeps decimals and abbreviations-with-digits intact', () => {
+    expect(chunkText('Version 3.5 is out. v2.0 too.', 2500)).toEqual(['Version 3.5 is out. v2.0 too.']);
+    const chunks = chunkText('It costs 3.5 dollars today. We use .NET daily. Ok.', 30);
+    expect(chunks.some((c) => c.includes('3.5 dollars'))).toBe(true);
+    expect(chunks.some((c) => c.includes('.NET'))).toBe(true);
+    for (const c of chunks) expect(c).not.toMatch(/(^|\s)3\.?$/);
+  });
+  it('never drops characters', () => {
+    const inputs = [
+      'A. B. C. D.',
+      'Pi is 3.14159. Really?! Yes... "Quoted." (Paren.) Done',
+      '  leading   and\n\ntrailing   whitespace.  ',
+      'No terminator at all just words going on and on',
+      'Wow!!! v2.0.1 shipped. See e.g. the .NET docs.',
+      'supercalifragilisticexpialidocious is long. Short.',
+    ];
+    for (const input of inputs) {
+      for (const max of [5, 12, 25, 80, 2500]) {
+        const joined = chunkText(input, max).join(' ');
+        expect(joined).toBe(input.trim().replace(/\s+/g, ' '));
+      }
+    }
+  });
 });
 
 describe('withRetry', () => {

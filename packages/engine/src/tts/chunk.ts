@@ -1,8 +1,10 @@
 /** Split on sentence ends, packing sentences up to maxChars; long sentences split on word boundaries. */
 export function chunkText(text: string, maxChars: number): string[] {
-  const clean = text.trim();
+  const clean = text.trim().replace(/\s+/g, ' ');
   if (!clean) return [];
-  const sentences = clean.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) ?? [clean];
+  // A sentence ends at .!? (plus closing quotes/brackets) only when followed by whitespace,
+  // so "3.5", "v2.0" and ".NET" stay intact and every character is kept.
+  const sentences = clean.split(/(?<=[.!?]["')\]]*)\s+/);
   const pieces: string[] = [];
   for (const s of sentences.map((x) => x.trim()).filter(Boolean)) {
     if (s.length <= maxChars) { pieces.push(s); continue; }
