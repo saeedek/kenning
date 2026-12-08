@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { runProcess } from '../audio.js';
 import { chunkText } from './chunk.js';
 import { ensureOk, withRetry } from './retry.js';
 import * as M from './models.js';
@@ -6,21 +6,13 @@ import type { RetryOptions, TtsProvider } from './types.js';
 
 export type PcmToMp3 = (pcm: Buffer, opts: { sampleRate: number; channels: number }) => Promise<Buffer>;
 
-/** Default converter: spawns the system ffmpeg binary. */
+/** Default converter: the system ffmpeg binary, with the same 120 s timeout as chapter rendering. */
 export const ffmpegPcmToMp3: PcmToMp3 = (pcm, { sampleRate, channels }) =>
-  new Promise((resolve, reject) => {
-    const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', String(sampleRate), '-ac', String(channels), '-i', 'pipe:0', '-f', 'mp3', 'pipe:1']);
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    p.stdout.on('data', (d: Buffer) => out.push(d));
-    p.stderr.on('data', (d: Buffer) => err.push(d));
-    p.on('error', reject);
-    p.on('close', (code) =>
-      code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg exited ${code}: ${Buffer.concat(err).toString().slice(0, 300)}`)),
-    );
-    p.stdin.on('error', () => undefined);
-    p.stdin.end(pcm);
-  });
+  runProcess(
+    'ffmpeg',
+    ['-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', String(sampleRate), '-ac', String(channels), '-i', 'pipe:0', '-f', 'mp3', 'pipe:1'],
+    { input: pcm },
+  );
 
 type GeminiReply = { candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }> } }> };
 

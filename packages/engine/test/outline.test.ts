@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { FakeLlm } from '../src/llm/fake.js';
-import { AnthropicLlm, LlmJsonError, type AnthropicLike } from '../src/llm/anthropic.js';
+import { AnthropicLlm, LlmJsonError, LlmRefusalError, type AnthropicLike } from '../src/llm/anthropic.js';
+import { writeChapter } from '../src/chapter.js';
 import { OutlineError, planOutline } from '../src/outline.js';
 import { planChapters, wordBudget } from '../src/length.js';
 import { GuideRequestSchema } from '../src/types.js';
@@ -140,6 +141,31 @@ describe('AnthropicLlm', () => {
     expect((err as Error).message).toMatch(/pause_turn/);
     expect((err as Error).message).toMatch(/5/);
     expect(seen).toHaveLength(6);
+  });
+
+  it('throws LlmRefusalError (not LlmJsonError) when the model refuses', async () => {
+    const { client } = scripted([{ text: 'I can not help with that.', stop: 'refusal' }]);
+    const err = await new AnthropicLlm('k', client).json(opts).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LlmRefusalError);
+    expect(err).not.toBeInstanceOf(LlmJsonError);
+    expect((err as Error).message).toBe('The model declined to write this.');
+  });
+
+  it('a refusal is not retried by the outline or chapter retry paths', async () => {
+    let calls = 0;
+    const refusing = new FakeLlm(() => {
+      calls++;
+      throw new LlmRefusalError();
+    });
+    await expect(planOutline(req, [], refusing)).rejects.toBeInstanceOf(LlmRefusalError);
+    expect(calls).toBe(1);
+    calls = 0;
+    const outline = {
+      title: 'T',
+      chapters: [{ index: 1, title: 'A', summary: 's', minutes: 5, words: 100, isRecap: false }],
+    };
+    await expect(writeChapter(req, outline, 1, [], refusing)).rejects.toBeInstanceOf(LlmRefusalError);
+    expect(calls).toBe(1);
   });
 
   it('names truncation when stop_reason is max_tokens', async () => {

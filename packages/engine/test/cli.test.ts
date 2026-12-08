@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseGuideArgs } from '../src/cli/guide.js';
 import { assertKeys, VOICES } from '../src/cli/env.js';
-import { parseRows, runListenTest, summaryMarkdown } from '../src/cli/listen-test.js';
+import { mmss, parseRows, runListenTest, summaryMarkdown } from '../src/cli/listen-test.js';
 import {
   assertWithinCreditLimit,
   creditLimit,
@@ -128,6 +128,11 @@ describe('listen-test.yaml', () => {
     expect(rows.every((r) => r.req === null || r.req.minutes === 30)).toBe(true);
     expect(rows[1]!.req).toMatchObject({ level: 'intermediate', style: 'examples', hosts: 2, background: 'IT' });
   });
+  it('summary rounds durations before splitting minutes and seconds', () => {
+    expect(mmss(119.6)).toBe('2:00');
+    expect(mmss(59.4)).toBe('0:59');
+    expect(mmss(1800)).toBe('30:00');
+  });
   it('summary marks skipped rows', () => {
     expect(summaryMarkdown(rows, [])).toContain('skipped: no source chosen yet');
   });
@@ -171,7 +176,7 @@ describe('listen test runs', () => {
       return {
         outline: guideOutline, chapters, sources: [],
         report: { request: req, outline: guideOutline, firstChapterMs: 5, totalMs: 9, targetSeconds: 1800,
-          actualSeconds: 1800, deviationPct: 0, costs: [] },
+          actualSeconds: 1800, deviationPct: 0, costs: [], warnings: ['Chapter 1: w'], factCheckIssues: ['a', 'b'] },
       };
     }) as typeof makeGuide;
     const render = (async (_s, tts) => {
@@ -221,6 +226,7 @@ describe('listen test runs', () => {
     const summary = await readFile(join(dir, 'summary.md'), 'utf8');
     expect(summary).toMatch(/## Guide 1: one\n\n\| Provider/);
     expect(summary).toContain('| elevenlabs |');
+    expect(summary).toMatch(/\| openai \|.*\| 1 \| 2 \|\n/); // warning and fact-check issue counts
     expect(summary).toMatch(/## Guide 2: two\n\nnot run yet/);
   });
 

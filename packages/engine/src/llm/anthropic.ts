@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { extractJsonObject, validateJson, LlmJsonError } from './types.js';
+import { extractJsonObject, validateJson, LlmJsonError, LlmRefusalError } from './types.js';
 import type { Llm, LlmJsonOptions, LlmUsage } from './types.js';
 
-export { LlmJsonError };
+export { LlmJsonError, LlmRefusalError };
 
 /** The subset of the Anthropic client we use; lets tests inject a stub. */
 export type AnthropicLike = {
@@ -46,6 +46,7 @@ export class AnthropicLlm implements Llm {
       if (stop !== 'pause_turn') break;
       messages.push({ role: 'assistant', content: res.content }); // server tool paused; resume
     }
+    if (stop === 'refusal') throw new LlmRefusalError(text);
     if (stop === 'pause_turn') {
       throw new LlmJsonError(`Model still paused (pause_turn) after the cap of ${MAX_CONTINUATIONS} continuations`, text);
     }

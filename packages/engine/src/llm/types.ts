@@ -22,6 +22,14 @@ export class LlmJsonError extends Error {
   }
 }
 
+/** The model declined the request (stop_reason "refusal"). Deliberately not an LlmJsonError, so it is never retried. */
+export class LlmRefusalError extends Error {
+  constructor(readonly raw?: string) {
+    super('The model declined to write this.');
+    this.name = 'LlmRefusalError';
+  }
+}
+
 /** Find the first top-level JSON object in text (tolerates code fences and prose). */
 export function extractJsonObject(text: string): unknown {
   for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {

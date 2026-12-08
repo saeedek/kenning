@@ -90,6 +90,10 @@ export async function makeGuide(
   const roles = hostRoles(req.hosts);
   const voices = voiceMap(roles, deps.tts, deps.voices);
   const results = new Map<number, ChapterResult>();
+  const warnings = new Map<number, string[]>();
+  const factCheckIssues = new Map<number, string[]>();
+  const tag = (index: number, items: string[]) =>
+    items.map((w) => (w.startsWith(`Chapter ${index} `) || w.startsWith(`Chapter ${index}:`) ? w : `Chapter ${index}: ${w}`));
   const body = outline.chapters.filter((c) => !c.isRecap);
   const recap = outline.chapters.find((c) => c.isRecap);
   const firstIndex = body[0]?.index ?? 1;
@@ -101,8 +105,10 @@ export async function makeGuide(
       const previousSummary = index > 1 ? outline.chapters[index - 2]!.summary : undefined;
       const written = await writeChapter(req, outlineForWrite, index, sources, deps.llm, previousSummary);
       addUsage(written.usage);
+      warnings.set(index, tag(index, written.warnings));
       const checked = await factCheckChapter(written.script, sources, deps.llm);
       addUsage(checked.usage);
+      factCheckIssues.set(index, tag(index, checked.issues));
       const script = index === firstIndex ? ensureDisclosure(checked.script, roles[0]!) : checked.script;
       const rendered = await render(script, deps.tts, voices);
       ledger.addTts(deps.tts.id, rendered.chars, deps.tts.cost(rendered.chars));
@@ -162,6 +168,8 @@ export async function makeGuide(
     actualSeconds,
     deviationPct: ((actualSeconds - targetSeconds) / targetSeconds) * 100,
     costs: ledger.lines(),
+    warnings: chapters.flatMap((c) => warnings.get(c.index) ?? []),
+    factCheckIssues: chapters.flatMap((c) => factCheckIssues.get(c.index) ?? []),
   };
   return { outline, chapters, sources, report };
 }

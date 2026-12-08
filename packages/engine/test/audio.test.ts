@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { renderChapter, probeDurationSeconds } from '../src/audio.js';
+import { renderChapter, probeDurationSeconds, runProcess } from '../src/audio.js';
+import { ffmpegPcmToMp3 } from '../src/tts/gemini.js';
 import type { TtsProvider } from '../src/tts/types.js';
 
 let silent: Buffer;
@@ -46,5 +47,26 @@ describe('renderChapter', () => {
   it('throws naming a missing speaker', async () => {
     const { tts } = fakeTts();
     await expect(renderChapter({ chapterIndex: 0, segments: [{ speaker: 'ghost', text: 'x' }] }, tts, { host: 'v' })).rejects.toThrow(/ghost/);
+  });
+});
+
+describe('runProcess', () => {
+  it('pipes input to stdin and returns stdout as a buffer', async () => {
+    const out = await runProcess('cat', [], { input: Buffer.from('hello') });
+    expect(out.toString()).toBe('hello');
+  });
+  it('kills the process and rejects after the timeout', async () => {
+    await expect(runProcess('sleep', ['5'], { timeoutMs: 50 })).rejects.toThrow(/sleep timed out/);
+  });
+  it('rejects with the exit code and stderr tail', async () => {
+    await expect(runProcess('sh', ['-c', 'echo nope >&2; exit 3'])).rejects.toThrow(/code 3: nope/);
+  });
+});
+
+describe('ffmpegPcmToMp3', () => {
+  it('converts PCM to mp3 through the shared runner', async () => {
+    const pcm = Buffer.alloc(24000 * 2); // one second of 24 kHz mono silence
+    const mp3 = await ffmpegPcmToMp3(pcm, { sampleRate: 24000, channels: 1 });
+    expect(await probeDurationSeconds(mp3)).toBeGreaterThan(0.9);
   });
 });

@@ -9,10 +9,19 @@ const SILENCE_SECONDS = 0.35;
 const TIMEOUT_MS = 120_000;
 const RATE = '44100';
 
-function run(cmd: string, args: string[]): Promise<string> {
+/**
+ * Spawn a command, optionally piping `input` to stdin; resolves stdout. Killed and rejected after `timeoutMs`
+ * (default 120 s) so a stuck ffmpeg never hangs a guide.
+ */
+export function runProcess(
+  cmd: string,
+  args: string[],
+  opts: { input?: Buffer; timeoutMs?: number } = {},
+): Promise<Buffer> {
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
+    const child = spawn(cmd, args, { stdio: [opts.input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const out: Buffer[] = [];
     let err = '';
     let settled = false;
     const finish = (fn: () => void) => {
@@ -23,17 +32,25 @@ function run(cmd: string, args: string[]): Promise<string> {
       fn();
     };
     const timer = setTimeout(
-      () => finish(() => reject(new Error(`${cmd} timed out after ${TIMEOUT_MS / 1000}s: ${err.slice(-300)}`))),
-      TIMEOUT_MS,
+      () => finish(() => reject(new Error(`${cmd} timed out after ${timeoutMs / 1000}s: ${err.slice(-300)}`))),
+      timeoutMs,
     );
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (err += d));
+    child.stdout!.on('data', (d: Buffer) => out.push(d));
+    child.stderr!.on('data', (d) => (err += d));
     child.on('error', (e) => finish(() => reject(new Error(`${cmd} failed to start: ${e.message}`))));
     child.on('close', (code) =>
-      finish(() => (code === 0 ? resolve(out) : reject(new Error(`${cmd} exited with code ${code}: ${err.slice(-300)}`)))),
+      finish(() =>
+        code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`${cmd} exited with code ${code}: ${err.trim().slice(-300)}`)),
+      ),
     );
+    if (opts.input) {
+      child.stdin!.on('error', () => undefined);
+      child.stdin!.end(opts.input);
+    }
   });
 }
+
+const run = async (cmd: string, args: string[]): Promise<string> => (await runProcess(cmd, args)).toString();
 
 async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), 'kenning-audio-'));

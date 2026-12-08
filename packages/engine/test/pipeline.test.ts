@@ -158,6 +158,18 @@ describe('makeGuide', () => {
     expect(minutes).toBe(Math.round((words / 300) * 10) / 10);
   });
 
+  it('collects chapter warnings and fact-check issues into the report, tagged by chapter', async () => {
+    h.warnings = ['Word budget missed.'];
+    h.issues = ['Light is slow: wrong → Light is fast'];
+    const res = await makeGuide({ ...req, minutes: 5 }, { ...base, render: makeRender() });
+    expect(res.chapters).toHaveLength(2);
+    expect(res.report.warnings).toEqual(['Chapter 1: Word budget missed.', 'Chapter 2: Word budget missed.']);
+    expect(res.report.factCheckIssues).toEqual([
+      'Chapter 1: Light is slow: wrong → Light is fast',
+      'Chapter 2: Light is slow: wrong → Light is fast',
+    ]);
+  });
+
   it('measures firstChapterMs from start to chapter 1 and records costs', async () => {
     let t = 0;
     const res = await makeGuide(req, { ...base, render: makeRender(), now: () => (t += 10) });

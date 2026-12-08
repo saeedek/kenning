@@ -82,4 +82,8 @@ export type GuideReport = {
   actualSeconds: number;
   deviationPct: number;
   costs: CostLine[];
+  /** writeChapter warnings (e.g. word budget misses), each prefixed "Chapter N: ". */
+  warnings?: string[];
+  /** Fact-check corrections and rejections, each prefixed "Chapter N: ". */
+  factCheckIssues?: string[];
 };

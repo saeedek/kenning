@@ -68,6 +68,8 @@ type Cell = {
   firstMs: number;
   usd: number;
   credits?: number;
+  warnings: number;
+  factCheckIssues: number;
 };
 
 const charCount = (chs: ChapterResult[]) =>
@@ -98,6 +100,8 @@ function cell(n: number, provider: string, r: GuideReport): Cell {
     firstMs: r.firstChapterMs,
     usd: r.costs.reduce((s, l) => s + l.usd, 0),
     credits: tts.some((l) => l.credits !== undefined) ? tts.reduce((s, l) => s + (l.credits ?? 0), 0) : undefined,
+    warnings: r.warnings?.length ?? 0,
+    factCheckIssues: r.factCheckIssues?.length ?? 0,
   };
 }
 
@@ -199,7 +203,10 @@ export async function runListenTest(rows: Row[], deps: ListenDeps): Promise<stri
   return writeSummary();
 }
 
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+export const mmss = (seconds: number) => {
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 export function summaryMarkdown(rows: Row[], cells: Cell[]): string {
   const out = [
@@ -207,6 +214,7 @@ export function summaryMarkdown(rows: Row[], cells: Cell[]): string {
     '',
     'First chapter: for the provider that generated the script it covers writing plus voicing; for the others it is voicing that chapter only.',
     'Cost includes the one-off Claude cost of the script, shared across providers.',
+    'Warnings and fact-check issues belong to the shared script; see each report.json for the text.',
     '',
   ];
   for (const row of rows) {
@@ -221,13 +229,13 @@ export function summaryMarkdown(rows: Row[], cells: Cell[]): string {
       continue;
     }
     out.push(
-      '| Provider | Duration | Target | Deviation | First chapter | Cost (USD) | ElevenLabs credits |',
-      '|---|---|---|---|---|---|---|',
+      '| Provider | Duration | Target | Deviation | First chapter | Cost (USD) | ElevenLabs credits | Warnings | Fact-check issues |',
+      '|---|---|---|---|---|---|---|---|---|',
     );
     for (const c of rowCells) {
       const dev = ((c.seconds - c.targetSeconds) / c.targetSeconds) * 100;
       out.push(
-        `| ${c.provider} | ${mmss(c.seconds)} | ${mmss(c.targetSeconds)} | ${dev.toFixed(1)}% | ${(c.firstMs / 1000).toFixed(1)}s | $${c.usd.toFixed(2)} | ${c.credits === undefined ? '-' : Math.round(c.credits)} |`,
+        `| ${c.provider} | ${mmss(c.seconds)} | ${mmss(c.targetSeconds)} | ${dev.toFixed(1)}% | ${(c.firstMs / 1000).toFixed(1)}s | $${c.usd.toFixed(2)} | ${c.credits === undefined ? '-' : Math.round(c.credits)} | ${c.warnings} | ${c.factCheckIssues} |`,
       );
     }
     out.push('');
