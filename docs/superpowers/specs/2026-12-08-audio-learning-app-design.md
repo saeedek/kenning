@@ -17,14 +17,14 @@ This file records the decisions that implementation plans in this repository arg
 
 ## Plans
 - Free: 1 hour a month, guides up to 15 minutes, standard (cheaper) voice, topic guides only, always public.
-- Plus: EUR 9.99 a month or EUR 89.99 a year, 3 hours a month, guides up to 30 minutes, ElevenLabs voice, offline downloads.
+- Plus: EUR 9.99 a month or EUR 89.99 a year, 2 hours a month, guides up to 30 minutes, ElevenLabs voice, offline downloads.
 - Pro and top-ups are on hold for the first release.
 
 ## Stack
 - App: Flutter; just_audio + audio_service; Firebase Cloud Messaging; RevenueCat; PostHog.
 - Server and guide engine: TypeScript. Next.js on Vercel (EU region), Supabase (EU region), Inngest jobs.
 - Scripts: Claude (stronger model for outline and chapters, cheaper model for fact checks and extraction), web search for topic sources.
-- Voice: ElevenLabs Flash on the owner's Creator subscription (121k credits a month) for Plus and the catalogue; Google Gemini TTS or OpenAI TTS for Free, chosen by the milestone 1 listen test.
+- Voice: ElevenLabs Eleven v4 through Text to Dialogue (chosen by ear on 2026-12-08; 1 credit per character, so about 2 hours a month) on the owner's Creator subscription (121k credits a month) for Plus and the catalogue; Google Gemini TTS or OpenAI TTS for Free, chosen by the milestone 1 listen test.
 
 ## Milestones
 1. Guide engine and voice test. 2. Project setup. 3. Background generation. 4. Core app. 5. Your own material. 6. Learning features. 7. Plans and payments. 8. Store readiness. 9. Beta, then launch.
