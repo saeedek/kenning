@@ -242,4 +242,41 @@ describe('geminiTts', () => {
     expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Kore');
     expect(tts.cost(1000).credits).toBeUndefined();
   });
+  it('voices two speakers in one multi-speaker request', async () => {
+    const reply = () =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;rate=24000', data: Buffer.from([9]).toString('base64') } }] } }] }),
+        { status: 200 },
+      );
+    const { f, calls } = fakeFetch([reply]);
+    const tts = geminiTts('KEY', f, async () => Buffer.from('MP3'));
+    const out = await tts.synthesizeDialogue!([
+      { text: 'Hi there.', voice: 'Kore' },
+      { text: 'Hello!', voice: 'Puck' },
+      { text: 'Shall we start?', voice: 'Kore' },
+    ]);
+    expect(out.toString()).toBe('MP3');
+    expect(calls).toHaveLength(1);
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body.contents[0].parts[0].text).toBe(
+      'TTS the following conversation between Kore and Puck:\nKore: Hi there.\nPuck: Hello!\nKore: Shall we start?',
+    );
+    expect(body.generationConfig.speechConfig).toEqual({
+      multiSpeakerVoiceConfig: {
+        speakerVoiceConfigs: [
+          { speaker: 'Kore', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } },
+          { speaker: 'Puck', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } } },
+        ],
+      },
+    });
+    expect(tts.dialogueMaxVoices).toBe(2);
+  });
+  it('refuses more than two voices in one dialogue request, before calling the API', async () => {
+    const { f, calls } = fakeFetch([]);
+    const tts = geminiTts('KEY', f, async () => Buffer.from('MP3'));
+    await expect(
+      tts.synthesizeDialogue!([{ text: 'a', voice: 'A' }, { text: 'b', voice: 'B' }, { text: 'c', voice: 'C' }]),
+    ).rejects.toThrow(/at most 2 voices/);
+    expect(calls).toHaveLength(0);
+  });
 });

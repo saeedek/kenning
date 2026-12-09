@@ -12,6 +12,8 @@ export interface TtsProvider {
    */
   synthesizeDialogue?(lines: DialogueLine[]): Promise<Buffer>;
   dialogueMaxChars?: number;
+  /** Most distinct voices one dialogue request may hold; a script with more speakers is voiced line by line. */
+  dialogueMaxVoices?: number;
   cost(chars: number): { usd: number; credits?: number };
 }
 

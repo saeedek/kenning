@@ -102,6 +102,27 @@ describe('renderChapter with a dialogue provider', () => {
   });
 });
 
+describe('renderChapter with a dialogue provider limited to two voices', () => {
+  it('voices a three-speaker script line by line', async () => {
+    let dialogueCalls = 0;
+    const lineCalls: string[] = [];
+    const tts: TtsProvider = {
+      id: 'gemini',
+      defaultVoices: ['a', 'b', 'c'],
+      async synthesize(_t, voice) { lineCalls.push(voice); return silent; },
+      dialogueMaxVoices: 2,
+      async synthesizeDialogue() { dialogueCalls++; return silent; },
+      cost: (c) => ({ usd: c }),
+    };
+    await renderChapter(
+      { chapterIndex: 1, segments: [{ speaker: 'Teacher', text: 'a' }, { speaker: 'Learner', text: 'b' }, { speaker: 'Expert', text: 'c' }] },
+      tts, { Teacher: 'vT', Learner: 'vL', Expert: 'vE' },
+    );
+    expect(dialogueCalls).toBe(0);
+    expect(lineCalls).toEqual(['vT', 'vL', 'vE']);
+  });
+});
+
 describe('renderChapter loudness', () => {
   it('levels a loud and a quiet host to about the same loudness', async () => {
     const loud = tone(1.0);

@@ -130,7 +130,9 @@ export async function renderChapter(
   }
   if (script.segments.length === 0) throw new Error('Script has no segments');
   const chars = script.segments.reduce((n, seg) => n + seg.text.length, 0);
-  const pieces = tts.synthesizeDialogue ? await voiceAsDialogue(script, tts, voices) : await voiceLineByLine(script, tts, voices);
+  const speakers = new Set(script.segments.map((s) => s.speaker)).size;
+  const dialogue = tts.synthesizeDialogue && speakers <= (tts.dialogueMaxVoices ?? Infinity);
+  const pieces = dialogue ? await voiceAsDialogue(script, tts, voices) : await voiceLineByLine(script, tts, voices);
   const clips = pieces.map((p) => p.audio);
 
   const audio = await withTempDir(async (dir) => {

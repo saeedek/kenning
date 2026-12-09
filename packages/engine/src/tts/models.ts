@@ -33,6 +33,8 @@ export const GEMINI_AUDIO_TOKENS_PER_SEC = 25;
 /** Spoken speech is roughly 15 characters per second. */
 export const SPEECH_CHARS_PER_SEC = 15;
 export const GEMINI_PCM = { sampleRate: 24000, channels: 1 };
+/** Characters per Gemini multi-speaker request: a few minutes of audio, well inside the model's limits. */
+export const GEMINI_DIALOGUE_MAX_CHARS = 4000;
 export const GEMINI_DEFAULT_VOICES = ['Kore', 'Puck', 'Charon'];
 
 export const CHUNK_CHARS = 2500;
